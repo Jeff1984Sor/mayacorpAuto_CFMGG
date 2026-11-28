@@ -45,6 +45,16 @@ def pasta(emissora_id: int, quando: date | None = None) -> Path:
     return p
 
 
+NOTA_MIGRADA = "Nota emitida no sistema anterior"
+
+
+def nota_migrada(nota) -> bool:
+    """Nota que veio de outro sistema (app/modules/migracao): só o número e os valores. Não tem XML nem PDF, não foi
+    emitida por aqui e nada do sistema pode falar com a prefeitura por ela."""
+    rps = getattr(nota, "rps", None)
+    return bool(rps is not None and (rps.dados_json or {}).get("migrada"))
+
+
 def _normaliza(txt: str | None) -> str:
     return unicodedata.normalize("NFKD", txt or "").encode("ascii", "ignore").decode().upper().strip()
 
@@ -490,7 +500,7 @@ def variaveis_nota(db: Session, nota: Nfse) -> dict:
         "nome_tomador": tom.get("nome", ""),
         "numero_nota": nota.numero,
         "valor": brl(nota.valor),
-        "link_prefeitura": link_da_nfse(nota),
+        "link_prefeitura": "" if nota_migrada(nota) else link_da_nfse(nota),
         "nome_emissora": ident.nome_exibicao if ident else nota.emissora.razao_social,
         "vencimento": f"{fat.data_vencimento:%d/%m/%Y}" if fat else "",
         "codigo_fatura": fat.codigo if fat else "",
@@ -552,6 +562,8 @@ def enviar_email_nota(
     """Envia a nota ao cliente. Sem parâmetros usa o modelo e os padrões das configurações (envio automático)."""
     from app.core import email as mail
 
+    if nota_migrada(nota):
+        raise RegraNegocio(f"{NOTA_MIGRADA}: o PDF e o XML não foram migrados, então não há o que enviar por aqui.")
     cfg = db.get(ConfigNotificacao, nota.tenant_id)
     base = montar_email(db, nota)
     para = list(dict.fromkeys(destinatarios or base["para"]))

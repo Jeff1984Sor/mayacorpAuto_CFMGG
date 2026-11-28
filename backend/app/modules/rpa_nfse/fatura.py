@@ -212,7 +212,7 @@ def link_da_nota(fat: Fatura) -> str | None:
     """Link público da NFS-e desta fatura na Prefeitura (nota simulada não tem)."""
 
     n = fat.nfse
-    if not n or n.simulada or not fat.emissora:
+    if not n or n.simulada or not fat.emissora or service.nota_migrada(n):
         return None
     return link_da_nfse(n)
 
@@ -406,7 +406,9 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
         story.append(Paragraph(end, p_sm))
     if fat.contrato_id and (contrato := _contrato(fat)):
         story.append(Paragraph(f"<b>Contrato:</b> #{contrato.numero} — {contrato.nome}", p_sm))
-    if nota:
+    if nota and service.nota_migrada(nota):
+        story.append(Paragraph(f"<b>NFS-e:</b> {nota.numero} &nbsp;•&nbsp; emitida no sistema anterior", p_sm))
+    elif nota:
         story.append(Paragraph(f"<b>RPS:</b> {nota.rps.serie}-{nota.rps.numero} &nbsp;•&nbsp; <b>Lote:</b> #{nota.rps.lote.numero:04d} "
                                f"&nbsp;•&nbsp; <b>Verificação NFS-e:</b> {nota.cod_verificacao}", p_sm))
     story.append(Spacer(1, 5 * mm))

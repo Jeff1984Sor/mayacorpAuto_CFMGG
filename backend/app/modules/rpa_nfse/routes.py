@@ -870,7 +870,7 @@ def _nfse_out(n: Nfse) -> NfseOut:
         rps_serie=n.rps.serie, rps_numero=n.rps.numero, lote_id=n.rps.lote_id, emissora_id=n.emissora_id,
         tomador_id=n.tomador_id, tomador_nome=tom.get("nome") or (n.tomador.nome if n.tomador else ""),
         tomador_doc=tom.get("cpf_cnpj"), valor=n.valor, iss=n.iss, status=n.status, cancelada_em=n.cancelada_em,
-        motivo_cancelamento=n.motivo_cancelamento, link_prefeitura=link_da_nfse(n),
+        motivo_cancelamento=n.motivo_cancelamento, link_prefeitura="" if service.nota_migrada(n) else link_da_nfse(n),
         simulada=n.simulada, pago_em=n.pago_em, valor_pago=n.valor_pago, baixa_origem=n.baixa_origem,
         fatura_id=fat.id if (fat := _fatura_da_nota(n)) else None, fatura_codigo=fat.codigo if fat else None,
     )
@@ -967,7 +967,7 @@ def enviar_emails_selecionadas(dados: EnviarEmailsLoteIn, ctx: Operador):
         notas = list(ctx.db.scalars(_q_notas().where(*f).order_by(Nfse.numero)))
     else:
         raise HTTPException(400, "Selecione as notas ou use \"todas do filtro\".")
-    notas = [n for n in notas if n.status == StatusNfse.emitida]
+    notas = [n for n in notas if n.status == StatusNfse.emitida and not service.nota_migrada(n)]  # migrada não tem PDF/XML
     if len(notas) > 1000:
         raise HTTPException(400, "No máximo 1.000 notas por envio. Refine o filtro.")
     assinatura = service.assinatura_email(ctx.db, ctx.tenant_id)
@@ -1018,6 +1018,8 @@ def pdf_nota(nid: int, ctx: Ctx):
 
         danfse.atualizar(ctx.db, n)
     if not n.pdf_path or not Path(n.pdf_path).exists():
+        if service.nota_migrada(n):
+            raise HTTPException(404, f"{service.NOTA_MIGRADA}: o PDF não foi migrado.")
         raise HTTPException(404, "PDF não encontrado.")
     return FileResponse(n.pdf_path, media_type="application/pdf", filename=_nome_pdf_da_nota(n),
                         content_disposition_type="inline")
@@ -1039,6 +1041,8 @@ def _nome_pdf_da_nota(n: Nfse) -> str:
 def xml_nota(nid: int, ctx: Ctx):
     n = _nota(ctx, nid)
     if not n.xml_path or not Path(n.xml_path).exists():
+        if service.nota_migrada(n):
+            raise HTTPException(404, f"{service.NOTA_MIGRADA}: o XML não foi migrado.")
         raise HTTPException(404, "XML não encontrado.")
     return FileResponse(n.xml_path, media_type="application/xml", filename=f"NFSe_{n.numero}.xml")
 
@@ -1099,6 +1103,9 @@ def cancelar(nid: int, dados: CancelarIn, ctx: Admin):
     n = _nota(ctx, nid)
     if n.status == StatusNfse.cancelada:
         raise HTTPException(400, "Esta nota já está cancelada.")
+    if service.nota_migrada(n):  # não foi emitida por aqui: o sistema não tem como cancelá-la na prefeitura
+        raise HTTPException(400, f"{service.NOTA_MIGRADA}: ela não foi emitida por aqui, então o cancelamento é feito no "
+                                 "portal da prefeitura (ou do Emissor Nacional), fora do MayaJus.")
     if not n.simulada:
         cert_reg = ctx.db.get(Certificado, n.emissora.certificado_id) if n.emissora.certificado_id else None
         if not cert_reg:
