@@ -408,7 +408,9 @@ export function FuncionarioDialog({
             </div>
           </div>
 
-          <fieldset disabled={somenteLeitura} className="min-h-0 flex-1 space-y-4 overflow-y-auto border-t bg-muted/30 p-4 sm:p-5">
+          {/* a rolagem fica num div: fieldset não rola no Chrome/Edge e a seção "Acesso ao sistema" ficava inalcançável */}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t bg-muted/30 p-4 sm:p-5">
+          <fieldset disabled={somenteLeitura} className="min-w-0 space-y-4">
             <Secao id="func-sec-pessoais" icone={UserRound} titulo="Dados pessoais" descricao="Quem é a pessoa e como falar com ela.">
               <div className="grid gap-4 sm:grid-cols-6">
                 <Field label="Nome completo" obrigatorio htmlFor="func-nome" erro={erros.nome} className="sm:col-span-6">
@@ -617,6 +619,7 @@ export function FuncionarioDialog({
               </AnimatePresence>
             </Secao>
           </fieldset>
+          </div>
 
           <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t bg-card px-5 py-3">
             {usuario && !souEu && !somenteLeitura && (
