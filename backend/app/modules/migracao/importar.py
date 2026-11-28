@@ -841,10 +841,7 @@ class Migrador:
             self.r.existentes["pagador"] += 1
         ficticio = False
         if t is None or (not t.cpf_cnpj and not (x and (x.dados or {}).get("existente"))):
-            if not doc and self.op.demonstracao:
-                from app.modules.migracao import demonstracao
-
-                doc, ficticio = demonstracao.cnpj_ficticio(self, nome), True
+            # pagador sem CNPJ fica sem documento mesmo na demonstração: um CNPJ inventado pode ser de uma empresa real
             if doc and db.scalar(select(Tomador.id).where(Tomador.tenant_id == self.t, Tomador.cpf_cnpj == doc,
                                                          Tomador.id != (t.id if t else 0))):
                 self.r.ressalva("pagador", nome, f"O CNPJ informado ({doc}) já é de outro cliente da base: pagador ficou sem documento.")

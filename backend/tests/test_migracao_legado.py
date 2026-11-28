@@ -507,8 +507,7 @@ def test_dados_ficticios_so_com_a_opcao_de_demonstracao(cliente):  # noqa: F811
         emissora = db.scalar(select(Emissora).where(Emissora.tenant_id == t))
         outra = db.scalar(select(Tomador).where(Tomador.tenant_id == t, Tomador.nome == OUTRA))
         assert cnpj_valido(emissora.cnpj) and emissora.cnpj.startswith("00000") and emissora.certificado_id is None
-        assert cnpj_valido(outra.cpf_cnpj) and outra.cpf_cnpj.startswith("00000") and outra.cpf_cnpj not in (DOC, emissora.cnpj)
-        assert "fictício" in outra.observacoes
+        assert outra.cpf_cnpj is None  # pagador sem CNPJ fica sem documento (inventado poderia ser de empresa real)
         nd = db.scalar(select(Fatura).where(Fatura.tenant_id == t, Fatura.tipo == TipoFatura.despesas, Fatura.numero == 301))
         assert nd.status == StatusFatura.paga and nd.pago_em == date(2024, 3, 26) and "demonstração" in nd.observacao
         # horas: só nas linhas por hora de fatura em vigor, ligadas ao item, que mantém o valor de origem
@@ -525,7 +524,7 @@ def test_dados_ficticios_so_com_a_opcao_de_demonstracao(cliente):  # noqa: F811
         conta = db.scalar(select(ContaBancaria).where(ContaBancaria.tenant_id == t))
         assert conta.nome == "Conta principal (demonstração)"
         assert db.scalar(select(func.sum(Lancamento.valor)).where(Lancamento.conta_id == conta.id)) == Decimal("5223.25")
-    assert r.ficticios["cnpj"] == 2 and r.ficticios["nd_com_datas_estimadas"] == 2 and r.ficticios["horas_lancamentos"] == len(horas)
+    assert r.ficticios["cnpj"] == 1 and r.ficticios["nd_com_datas_estimadas"] == 2 and r.ficticios["horas_lancamentos"] == len(horas)
     assert not [p for p in r.pendentes if p["tipo"] == "hora"]  # hora fictícia nunca fica "a faturar"
     antes = contagens(t)
     segunda = rodar(t, demonstracao=True, creditar_conta=True)
