@@ -1,12 +1,12 @@
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import jwt
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import or_, select
 
 from app.core import audit, tenancy
@@ -16,7 +16,17 @@ from app.core.db import agora
 from app.core.deps import DB, Admin, Ctx, ip_cliente
 from app.core.escritorio_http import definir_pelo_token
 from app.core.models import Usuario
-from app.core.schemas import ForgotIn, LoginIn, Mensagem, RefreshIn, ResetIn, TokenOut, TrocarSenhaIn, UsuarioMe
+from app.core.schemas import (
+    LOGIN_RE,
+    ForgotIn,
+    LoginIn,
+    Mensagem,
+    RefreshIn,
+    ResetIn,
+    TokenOut,
+    TrocarSenhaIn,
+    UsuarioMe,
+)
 from app.core.security import (
     criar_token,
     decodificar_token,
@@ -174,6 +184,97 @@ def trocar_senha(dados: TrocarSenhaIn, ctx: Ctx):
 @router.get("/me", response_model=UsuarioMe)
 def me(ctx: Ctx):
     return me_out(ctx.usuario)
+
+
+_MEUS_CAMPOS = ("telefone", "cep", "logradouro", "numero_endereco", "complemento", "bairro", "cidade", "uf")
+
+
+class MeusDadosOut(BaseModel):
+    nome: str
+    email: str
+    login: str | None = None
+    telefone: str | None = None
+    cep: str | None = None
+    logradouro: str | None = None
+    numero_endereco: str | None = None
+    complemento: str | None = None
+    bairro: str | None = None
+    cidade: str | None = None
+    uf: str | None = None
+    # só leitura (quem muda é o administrador): entram na cobrança, nos documentos e nas permissões
+    cpf: str | None = None
+    oab: str | None = None
+    cargo: str | None = None
+    data_admissao: date | None = None
+
+
+class MeusDadosIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    login: str | None = Field(default=None, pattern=LOGIN_RE)
+    telefone: str | None = Field(default=None, max_length=20)
+    cep: str | None = None
+    logradouro: str | None = Field(default=None, max_length=150)
+    numero_endereco: str | None = Field(default=None, max_length=10)
+    complemento: str | None = Field(default=None, max_length=60)
+    bairro: str | None = Field(default=None, max_length=80)
+    cidade: str | None = Field(default=None, max_length=80)
+    uf: str | None = Field(default=None, max_length=2)
+    senha_atual: str | None = None  # obrigatória só para trocar e-mail ou login
+
+    @field_validator("cep")
+    @classmethod
+    def _cep(cls, v):
+        d = "".join(c for c in v or "" if c.isdigit())
+        if d and len(d) != 8:
+            raise ValueError("CEP com 8 dígitos.")
+        return d or None
+
+
+def _meus_dados(u: Usuario) -> MeusDadosOut:
+    return MeusDadosOut(nome=u.nome, email=u.email, login=u.login, cpf=u.cpf, oab=u.oab, data_admissao=u.data_admissao,
+                        cargo=u.cargo.nome if u.cargo else None, **{k: getattr(u, k) for k in _MEUS_CAMPOS})
+
+
+@router.get("/me/dados", response_model=MeusDadosOut)
+def ler_meus_dados(ctx: Ctx):
+    return _meus_dados(ctx.usuario)
+
+
+@router.put("/me/dados", response_model=MeusDadosOut)
+def salvar_meus_dados(dados: MeusDadosIn, ctx: Ctx):
+    """O próprio usuário muda nome, e-mail, login, telefone e endereço. E-mail e login pedem a senha atual
+    (são o que dá acesso à conta) e o e-mail antigo recebe um aviso da troca."""
+    from app.core.routes.config import _checar_unicos
+
+    u = ctx.usuario
+    email = str(dados.email).strip().lower()
+    login = (dados.login or "").strip().lower() or None
+    troca_acesso = email != u.email or login != u.login
+    if troca_acesso and (not dados.senha_atual or not u.senha_hash or not verificar_senha(dados.senha_atual, u.senha_hash)):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Para trocar o e-mail ou o login, confirme a sua senha atual.")
+    _checar_unicos(ctx, email if email != u.email else None, login if login != u.login else None, exceto=u.id)
+    email_antigo = u.email
+    antes = audit.snapshot(u)
+    u.nome, u.email, u.login = dados.nome.strip(), email, login
+    for k in _MEUS_CAMPOS:
+        v = getattr(dados, k)
+        setattr(u, k, (v.strip() or None) if isinstance(v, str) else v)
+    if u.uf:
+        u.uf = u.uf.upper()
+    ctx.db.flush()
+    a, d = audit.diff(antes, audit.snapshot(u))
+    if d:
+        ctx.auditar("usuario.meus_dados", "usuario", u.id, descricao=f"{u.nome} alterou os próprios dados", antes=a, depois=d)
+    ctx.db.commit()
+    if email != email_antigo:
+        try:
+            mail.enviar([email_antigo], "Seu e-mail de acesso foi alterado",
+                        f"Olá, {u.nome}.\n\nO e-mail de acesso da sua conta foi trocado para {email}.\n"
+                        "Se não foi você, avise o administrador do escritório imediatamente.")
+        except Exception:  # aviso é cortesia: sem SMTP a troca vale do mesmo jeito
+            pass
+    return _meus_dados(u)
 
 
 @router.put("/me/preferencias", response_model=UsuarioMe)

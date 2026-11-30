@@ -6,14 +6,13 @@ import { useDropzone } from "react-dropzone";
 import { toast } from "sonner";
 import { useState } from "react";
 
-import { Mono } from "@/components/mayacorp/brand";
 import { ClaudeConector } from "@/components/mayacorp/claude-conector";
 import { Field } from "@/components/mayacorp/form";
+import { MeusDadosCard } from "@/components/mayacorp/meus-dados";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { SenhaInput } from "@/components/mayacorp/senha-input";
 import { UserAvatar } from "@/components/mayacorp/user-avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { UsuarioMe } from "@/lib/types";
@@ -102,7 +101,7 @@ export default function MinhaContaPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader titulo="Minha conta" descricao="Sua foto, seus dados de acesso, sua senha e a conexão com o Claude." icone={CircleUserRound} />
+      <PageHeader titulo="Minha conta" descricao="Sua foto, seus dados (nome, e-mail, login, telefone e endereço), sua senha e a conexão com o Claude." icone={CircleUserRound} />
       <div className="space-y-5">
         <div className="card-surface relative overflow-hidden">
           <div className="brand-gradient h-24" />
@@ -139,20 +138,7 @@ export default function MinhaContaPage() {
           <p className="border-t px-5 py-3 text-xs text-muted-foreground">PNG, JPG ou WEBP até 4 MB. A foto é recortada em círculo automaticamente.</p>
         </div>
 
-        <div className="card-surface grid gap-4 p-5 sm:grid-cols-3">
-          <Field label="Nome">
-            <Input value={usuario.nome} readOnly className="bg-muted/50 text-muted-foreground" />
-          </Field>
-          <Field label="E-mail" dica="Alterado por um administrador.">
-            <Input value={usuario.email} readOnly className="bg-muted/50 text-muted-foreground" />
-          </Field>
-          <Field label="Usuário (login)" dica="Alterado por um administrador.">
-            <div className="flex h-8 items-center rounded-lg border bg-muted/50 px-2.5 text-sm">
-              {usuario.login ? <Mono>{usuario.login}</Mono> : <span className="text-muted-foreground">—</span>}
-            </div>
-          </Field>
-        </div>
-
+        <MeusDadosCard />
         <TrocarSenha />
         <ClaudeConector />
       </div>
