@@ -80,6 +80,10 @@ Portas já ocupadas por outros sistemas: 3000, 3001, 3007, 3010, 3020, 3030, 800
   - Parcela fixa já faturada na origem fica ligada ao item da fatura com a mesma `chave_cobranca` do sistema (`regra:<id>:<data>`), então não reaparece em Itens a faturar. Fatura paga só vira crédito bancário com `--creditar-conta`.
   - Passo "Dados da Receita" (`_dados_da_receita`, padrão ligado, `--sem-receita` desliga): cliente/pagador criado pela migração com CNPJ ganha endereço, telefone e e-mail vazios pela consulta pública (`app/core/cnpj.buscar`), só se a razão social bater (`razao_bate`). Nos testes `importar.consultar_receita` é trocada (sem internet).
   - `demonstracao.py` (`--completar-demonstracao`): dados FICTÍCIOS para base de demonstração (CNPJ `00.000.NNN`, horas "(demonstração)", pagamento estimado das ND). Nunca roda sem a opção.
+- **RH** (menu RH e portal **Meu RH**; detalhes em `docs/rh.md`): pacotes `rh` (ficha 1:1 `rh_ficha`, documentos, remuneração que gera contas a pagar, recibos, e-mails, organograma, painel), `equipamentos`, `rh_ausencias` (férias, benefícios, onboarding), `rh_ponto` (ponto, desempenho, recrutamento) e `rh_treinamentos`.
+  - Colaborador = `Usuario` (nunca outra tabela de pessoas); "Novo colaborador" no RH cria o usuário sem acesso ao sistema.
+  - Nome de classe de model é único no sistema inteiro (mesma Base): use o prefixo do módulo.
+  - Nenhum perfil padrão além do Administrador recebe RH; `/rh/eu/...` é livre (cada um vê o que é seu). Abas da ficha, seções do Meu RH e indicadores do painel entram pelos registros `frontend/components/rh/{abas-extras,meu-rh-extras,painel-extras}.tsx` e `rh/painel_extras.py`; rotinas por `rh/rotinas.py` (worker).
 - `app/controle/` (banco `mayajus_controle`): escritórios, planos, contratos e **cobrança pelo Mercado Pago**
   (`cobranca.py` + `mercadopago.py` + `routes_cobranca.py`: mensalidade no dia 1, avulsa, cartão recorrente, régua de e-mails,
   webhook em `/api/public/mercadopago`, "Meu plano" do cliente). Token do MP fica cifrado no controle (tela Cobranças do admin).

@@ -99,13 +99,16 @@ _FINANCEIRO = ("contas_bancarias", "contas_pagar", "categorias_fin", "fornecedor
 _NFSE = ("nfse_emissao", "nfse_notas", "nfse_recebimentos")
 _TRIBUNAIS = ("trib_processos", "trib_protocolos")
 _CONFIG = tuple(r["id"] for g in CATALOGO if g["grupo"] == "Configurações" for r in g["recursos"])
+# RH (fichas, salários, ponto, avaliações) é dado pessoal: nenhum perfil padrão além do Administrador vê; o administrador
+# cria um perfil "RH" com o que quiser liberar. O portal "Meu RH" (/rh/eu) é livre para cada um ver o que é seu.
+_RH = tuple(r["id"] for g in CATALOGO if g["grupo"] == "RH" for r in g["recursos"])
 
 # perfis criados de saída em todo escritório (o administrador edita/duplica à vontade)
 PERFIS_PADRAO: list[dict] = [
     {"nome": "Administrador", "descricao": "Acesso total, inclusive configurações e perfis.", "cor": "#1E2D6B",
      "administrador": True, "sistema": True, "permissoes": []},
     {"nome": "Operador", "descricao": "Usa todo o sistema; não altera configurações.", "cor": "#7C8FFF", "administrador": False,
-     "sistema": False, "permissoes": sorted(TODAS - _todas_de(*_CONFIG) | _todas_de(*_CONFIG, acoes=("ver",))
+     "sistema": False, "permissoes": sorted(TODAS - _todas_de(*_CONFIG) - _todas_de(*_RH) | _todas_de(*_CONFIG, acoes=("ver",))
                                             - {"auditoria.ver", "tarefas.reabrir", "trib_processos.ver_sigilosos"})},
     {"nome": "Advogado", "descricao": "Casos, tarefas e timesheet; sem financeiro.", "cor": "#1A8F5E", "administrador": False,
      "sistema": False, "permissoes": sorted(
@@ -118,7 +121,7 @@ PERFIS_PADRAO: list[dict] = [
          _todas_de(*_FATURAMENTO, *_FINANCEIRO, *_NFSE) | _todas_de(*_CADASTROS, acoes=("ver", "ver_todas", "ver_todos"))
          | {"comunicador.usar", "ia.usar", "cfg_financeiro.ver", "cfg_financeiro.editar"})},
     {"nome": "Visualizador", "descricao": "Só consulta, sem alterar nada.", "cor": "#64748B", "administrador": False,
-     "sistema": False, "permissoes": sorted({p for p in TODAS if p.endswith(".ver")} - _todas_de(*_CONFIG) | {"comunicador.usar"})},
+     "sistema": False, "permissoes": sorted({p for p in TODAS if p.endswith(".ver")} - _todas_de(*_CONFIG) - _todas_de(*_RH) | {"comunicador.usar"})},
 ]
 
 # ------------------------------------------------------------------------------------------------- rota → permissão

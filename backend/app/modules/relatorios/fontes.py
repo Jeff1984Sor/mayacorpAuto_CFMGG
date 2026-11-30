@@ -621,6 +621,70 @@ def _carregar_faturas(ctx, de, ate) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------------------------------------ colaboradores (RH)
+def _col_colaboradores(ctx) -> list[Coluna]:
+    return [
+        Coluna("nome", "Nome", "texto", True),
+        Coluna("cargo", "Cargo", "lista", True),
+        Coluna("departamento", "Departamento", "lista", True),
+        Coluna("tipo_contrato", "Tipo de contrato", "lista", True),
+        Coluna("situacao", "Situação", "lista", True),
+        Coluna("admissao", "Admissão", "data", True),
+        Coluna("desligamento", "Desligamento", "data"),
+        Coluna("gestor", "Gestor", "lista"),
+        Coluna("email", "E-mail", "texto"),
+        Coluna("telefone", "Telefone", "texto"),
+        Coluna("nascimento", "Nascimento", "data"),
+        Coluna("idade", "Idade", "numero"),
+        Coluna("tempo_casa", "Tempo de casa (anos)", "numero"),
+        Coluna("sexo", "Sexo", "lista"),
+        Coluna("estado_civil", "Estado civil", "lista"),
+        Coluna("cidade", "Cidade", "lista"),
+        Coluna("uf", "UF", "lista"),
+        Coluna("acesso_sistema", "Acessa o sistema", "bool"),
+        Coluna("salario", "Salário", "moeda", permissao="rh_remuneracao.ver"),
+        Coluna("custo_mensal", "Custo mensal", "moeda", permissao="rh_remuneracao.ver"),
+    ]
+
+
+def _anos(de: date | None, ate: date) -> int | None:
+    if not de:
+        return None
+    return ate.year - de.year - ((ate.month, ate.day) < (de.month, de.day))
+
+
+def _carregar_colaboradores(ctx, de, ate) -> list[dict]:
+    from app.modules.rh import service as rh
+    from app.modules.rh.models import ESTADOS_CIVIS, SEXOS, TIPOS_CONTRATO
+
+    hoje = date.today()
+    pessoas = rh.colaboradores(ctx.db, ctx.tenant_id)
+    fichas = rh.fichas(ctx.db, ctx.tenant_id)
+    nomes = {p.id: p.nome for p in pessoas}
+    remuneracao = ctx.pode("rh_remuneracao.ver")
+    out = []
+    for u in pessoas:
+        f = fichas.get(u.id)
+        saida = rh.saida(u, f)
+        linha = {
+            "nome": u.nome, "cargo": u.cargo.nome if u.cargo else None, "departamento": f.departamento if f else None,
+            "tipo_contrato": TIPOS_CONTRATO.get(f.tipo_contrato) if f and f.tipo_contrato else None,
+            "situacao": "Ativo" if u.ativo else "Desligado", "admissao": u.data_admissao,
+            "desligamento": f.data_demissao if f else None, "gestor": nomes.get(f.gestor_id) if f and f.gestor_id else None,
+            "email": u.email, "telefone": u.telefone, "nascimento": f.data_nascimento if f else None,
+            "idade": _anos(f.data_nascimento if f else None, hoje),
+            "tempo_casa": _anos(u.data_admissao, saida or hoje), "sexo": SEXOS.get(f.sexo) if f and f.sexo else None,
+            "estado_civil": ESTADOS_CIVIS.get(f.estado_civil) if f and f.estado_civil else None, "cidade": u.cidade, "uf": u.uf,
+            "acesso_sistema": bool(u.acesso_sistema),
+        }
+        if remuneracao:
+            itens = rh.itens(ctx.db, u.id)
+            linha["salario"] = _num(rh.salario_atual(f, itens))
+            linha["custo_mensal"] = _num(rh.custo_mensal(itens))
+        out.append(linha)
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ catálogo
 FONTES: dict[str, Fonte] = {f.id: f for f in [
     Fonte("horas", "Horas lançadas (timesheet)", "Cada lançamento de horas, com cliente, caso, profissional e valor.",
@@ -637,6 +701,8 @@ FONTES: dict[str, Fonte] = {f.id: f for f in [
           "wallet", "casos.ver", "Despesas", "data", _col_despesas, _carregar_despesas),
     Fonte("faturas", "Faturas (NH e ND)", "Faturamento e recebimento: emissão, vencimento, pagamento e NFS-e.",
           "banknote", "relatorio_faturamento.ver", "Faturas", "emissao", _col_faturas, _carregar_faturas),
+    Fonte("colaboradores", "Colaboradores (RH)", "Equipe do escritório: cargo, departamento, contrato, admissão e desligamento.",
+          "users", "rh_colaboradores.ver", "Colaboradores", None, _col_colaboradores, _carregar_colaboradores),
 ]}
 
 

@@ -14,8 +14,13 @@ from sqlalchemy import select
 import app.comunicador.models  # noqa: F401  (registra todos os modelos: Processo aponta para Caso)
 import app.controle.sincronia  # noqa: F401  (catálogo de logins do controle)
 import app.core.models  # noqa: F401
+import app.modules.equipamentos.models  # noqa: F401
 import app.modules.faturamento.models  # noqa: F401
 import app.modules.financas.models  # noqa: F401
+import app.modules.rh.models  # noqa: F401
+import app.modules.rh_ausencias.models  # noqa: F401
+import app.modules.rh_ponto.models  # noqa: F401
+import app.modules.rh_treinamentos.models  # noqa: F401
 from app.core import tenancy
 from app.core.db import SessionLocal
 from app.modules.rpa_nfse import service, tasks
@@ -93,6 +98,7 @@ def _ciclo(chave: str, ultimo_diario: dict[str, date]) -> None:
         tribunais_jobs.rodar_fila(limite=20)
     except Exception:
         log.exception("Fila dos tribunais falhou")
+    _rh(chave, ultimo_diario)
     if ultimo_diario.get(chave) != date.today():
         tasks.alertar_certificados()
         try:
@@ -100,6 +106,20 @@ def _ciclo(chave: str, ultimo_diario: dict[str, date]) -> None:
         except Exception:
             log.exception("Rotina diária dos tribunais falhou")
         ultimo_diario[chave] = date.today()
+
+
+def _rh(chave: str, ultimo_diario: dict) -> None:
+    """Rotinas do RH (app/modules/rh/rotinas.py): a do núcleo a cada 10 min; as outras uma vez por dia, a partir das 8h."""
+    from app.modules.rh import rotinas
+
+    agora = datetime.now()
+    k = f"@rh:{chave}"
+    if (ultimo := ultimo_diario.get(k + ":ciclo")) is None or (agora - ultimo).total_seconds() >= 600:
+        ultimo_diario[k + ":ciclo"] = agora
+        rotinas.a_cada_ciclo()
+    if agora.hour >= 8 and ultimo_diario.get(k) != date.today():
+        ultimo_diario[k] = date.today()
+        rotinas.uma_vez_por_dia()
 
 
 if __name__ == "__main__":
