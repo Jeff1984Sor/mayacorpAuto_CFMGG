@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,6 +10,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Receipt,
   FileSignature,
   FolderPlus,
   Gavel,
@@ -23,6 +25,7 @@ import { motion } from "motion/react";
 import Link from "next/link";
 
 import { InicioMayaCorp } from "@/components/admin/inicio";
+import { LancarDespesa } from "@/components/faturamento/lancar-despesa";
 import { MayaCorpAssinatura } from "@/components/mayacorp/brand";
 import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -104,12 +107,14 @@ function InicioEscritorio() {
   const q = useQuery({ queryKey: ["hub", "inicio"], queryFn: () => api.get<Inicio>("/hub/inicio") });
   const d = q.data;
   const t = d?.tarefas ?? null;
+  const [despesa, setDespesa] = useState(false);
   const hojeTexto = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
 
   const atalhos = [
     { rotulo: "Tarefas", href: "/faturamento/tarefas", icone: ListTodo, ok: pode("tarefas.ver") },
     { rotulo: "Casos", href: "/faturamento/casos", icone: Briefcase, ok: pode("casos.ver") },
     { rotulo: "Lançar horas", href: "/faturamento/timesheet", icone: Clock, ok: pode("timesheet.ver") },
+    { rotulo: "Lançar despesa", href: "#despesa", icone: Receipt, ok: pode("casos.editar"), acao: () => setDespesa(true) },
     { rotulo: "Clientes", href: "/cadastros/clientes", icone: UsersRound, ok: pode("clientes.ver") },
     { rotulo: "Tribunais", href: "/tribunais", icone: Gavel, ok: pode("trib_processos.ver") },
     { rotulo: "Comunicador", href: "/comunicador", icone: MessagesSquare, ok: pode("comunicador.usar") },
@@ -126,6 +131,7 @@ function InicioEscritorio() {
 
   return (
     <div className="space-y-6">
+      <LancarDespesa open={despesa} onOpenChange={setDespesa} />
       {/* cabeçalho: o dia de hoje */}
       <motion.section
         initial={{ opacity: 0, y: 10 }}
@@ -145,15 +151,24 @@ function InicioEscritorio() {
             </h1>
             <div className="mt-2 max-w-xl text-white/70">{d ? fraseDoDia(t, d.pendencias.length) : <Skeleton className="h-5 w-80 bg-white/10" />}</div>
             <div className="mt-6 flex flex-wrap gap-2">
-              {atalhos.map((a) => (
-                <Link
-                  key={a.href}
-                  href={a.href}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 text-sm font-medium text-white transition-colors hover:bg-white/15"
-                >
-                  <a.icone className="size-4 text-white/70" /> {a.rotulo}
-                </Link>
-              ))}
+              {atalhos.map((a) => {
+                const cls =
+                  "inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 text-sm font-medium text-white transition-colors hover:bg-white/15";
+                const conteudo = (
+                  <>
+                    <a.icone className="size-4 text-white/70" /> {a.rotulo}
+                  </>
+                );
+                return "acao" in a && a.acao ? (
+                  <button key={a.href} type="button" onClick={a.acao} className={cls}>
+                    {conteudo}
+                  </button>
+                ) : (
+                  <Link key={a.href} href={a.href} className={cls}>
+                    {conteudo}
+                  </Link>
+                );
+              })}
             </div>
           </div>
           {agenda.length > 0 && (
