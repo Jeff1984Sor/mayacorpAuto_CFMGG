@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sse_starlette.sse import EventSourceResponse
 
 from app.core import audit, certificados
+from app.core import ordem as ordem_
 from app.core.config import settings
 from app.core.db import SessionLocal, agora
 from app.core.deps import Admin, Contexto, Ctx, Operador
@@ -285,11 +286,19 @@ def _filtro_tomadores(ctx, q: str | None, incompleto: bool | None, situacao: str
 @router.get("/tomadores", response_model=Pagina[TomadorOut])
 def listar_tomadores(
     ctx: Ctx, q: str | None = None, incompleto: bool | None = None, situacao: str | None = None,
-    pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200),
+    pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200), ordem: str | None = None,
 ):
     f = _filtro_tomadores(ctx, q, incompleto, situacao)
     total = ctx.db.scalar(select(func.count()).select_from(Tomador).where(*f)) or 0
-    itens = list(ctx.db.scalars(select(Tomador).where(*f).order_by(Tomador.nome).offset((pagina - 1) * por_pagina).limit(por_pagina)))
+    emitidas = (Nfse.tomador_id == Tomador.id, Nfse.status == StatusNfse.emitida)
+    colunas = {
+        "nome": ordem_.texto(Tomador.nome), "cpf_cnpj": Tomador.cpf_cnpj, "telefone": Tomador.telefone,
+        "cidade": ordem_.texto(Tomador.cidade), "id": Tomador.id,
+        "notas": select(func.count(Nfse.id)).where(*emitidas).correlate(Tomador).scalar_subquery(),
+        "acumulado": select(func.coalesce(func.sum(Nfse.valor), 0)).where(*emitidas).correlate(Tomador).scalar_subquery(),
+    }
+    stmt = ordem_.ordenar(select(Tomador).where(*f), ordem, colunas, [Tomador.nome, Tomador.id])
+    itens = list(ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina)))
     stats = {
         tid: (n, v)
         for tid, n, v in ctx.db.execute(

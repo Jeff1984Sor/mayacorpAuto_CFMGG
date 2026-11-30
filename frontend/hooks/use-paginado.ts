@@ -8,16 +8,18 @@ import { useDebounce } from "./use-debounce";
 
 type Filtros = Record<string, string | number | boolean | null | undefined>;
 
-/** Lista paginada padrão: ?q=&pagina=&por_pagina= + filtros. */
+/** Lista paginada padrão: ?q=&pagina=&por_pagina=&ordem= + filtros. `ordenar(campo)` alterna crescente/decrescente
+ * (use com `ThOrdem` de components/mayacorp/ordem.tsx e `data-ordem-servidor` na tabela). */
 export function usePaginado<T>(chave: string, path: string, filtrosIniciais: Filtros = {}, porPagina = 20) {
   const [q, setQBruto] = useState("");
   const [pagina, setPagina] = useState(1);
   const [filtros, setFiltrosBruto] = useState<Filtros>(filtrosIniciais);
+  const [ordem, setOrdem] = useState("");
   const busca = useDebounce(q, 300);
 
   const query = useQuery({
-    queryKey: [chave, path, busca, pagina, porPagina, filtros],
-    queryFn: () => api.get<Pagina<T>>(path, { q: busca, pagina, por_pagina: porPagina, ...filtros }),
+    queryKey: [chave, path, busca, pagina, porPagina, filtros, ordem],
+    queryFn: () => api.get<Pagina<T>>(path, { q: busca, pagina, por_pagina: porPagina, ...(ordem ? { ordem } : {}), ...filtros }),
     placeholderData: keepPreviousData,
   });
 
@@ -34,6 +36,11 @@ export function usePaginado<T>(chave: string, path: string, filtrosIniciais: Fil
     filtros,
     setFiltro: (k: string, v: Filtros[string]) => {
       setFiltrosBruto((f) => ({ ...f, [k]: v }));
+      setPagina(1);
+    },
+    ordem,
+    ordenar: (campo: string) => {
+      setOrdem((o) => (o === campo ? `-${campo}` : campo));
       setPagina(1);
     },
     itens: query.data?.itens ?? [],

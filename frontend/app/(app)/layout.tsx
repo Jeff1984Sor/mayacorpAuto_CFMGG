@@ -8,6 +8,7 @@ import { ComunicadorProvider } from "@/components/comunicador/provider";
 import { AppShell } from "@/components/mayacorp/shell";
 import { useMontado } from "@/hooks/use-montado";
 import { useAuth, useTemToken } from "@/lib/auth";
+import { instalarOrdenacao } from "@/lib/ordenar-tabelas";
 
 function TelaCarregando() {
   return (
@@ -31,6 +32,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { logado, carregando } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+
+  useEffect(() => instalarOrdenacao(), []); // todas as tabelas ordenam pelo título da coluna
 
   useEffect(() => {
     if (montado && !temToken) router.replace(`/login?volta=${encodeURIComponent(pathname)}`);

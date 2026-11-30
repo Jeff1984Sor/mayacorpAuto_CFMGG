@@ -341,3 +341,35 @@ html.ambiente-hml {
 .recharts-surface:focus:not(:focus-visible) {
   outline: none;
 }
+
+/* ordenação das tabelas (lib/ordenar-tabelas.ts e components/mayacorp/ordem.tsx): título clicável e seta da direção */
+th[data-ordenavel] {
+  cursor: pointer;
+  user-select: none;
+}
+th[data-ordenavel]:hover {
+  color: var(--foreground);
+}
+th[data-ordenavel]::after {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  margin-left: 0.25em;
+  font-size: 0.8em;
+  opacity: 0.35;
+}
+th[data-ordenavel]:hover::after {
+  content: "↕";
+}
+th[aria-sort="ascending"]::after,
+th[aria-sort="ascending"]:hover::after {
+  content: "↑";
+  opacity: 1;
+  color: var(--brand);
+}
+th[aria-sort="descending"]::after,
+th[aria-sort="descending"]:hover::after {
+  content: "↓";
+  opacity: 1;
+  color: var(--brand);
+}

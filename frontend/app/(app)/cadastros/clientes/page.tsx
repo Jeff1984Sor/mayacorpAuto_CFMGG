@@ -33,6 +33,7 @@ import { Pagination, SearchInput, Segmented, TableCard, TableSkeleton, Toolbar, 
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { PreencherIA } from "@/components/ia/preencher-ia";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
 import { Button } from "@/components/ui/button";
@@ -317,16 +318,16 @@ export default function ClientesPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm" data-ordem-servidor>
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Cliente</th>
-                  <th className="px-3 py-2.5 font-medium">CPF/CNPJ</th>
+                  <ThOrdem campo="nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Cliente</ThOrdem>
+                  <ThOrdem campo="cpf_cnpj" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">CPF/CNPJ</ThOrdem>
                   <th className="hidden px-3 py-2.5 font-medium lg:table-cell">E-mail</th>
-                  <th className="hidden px-3 py-2.5 font-medium xl:table-cell">Telefone</th>
-                  <th className="hidden px-3 py-2.5 font-medium md:table-cell">Cidade</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Notas</th>
-                  <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Acumulado</th>
+                  <ThOrdem campo="telefone" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium xl:table-cell">Telefone</ThOrdem>
+                  <ThOrdem campo="cidade" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium md:table-cell">Cidade</ThOrdem>
+                  <ThOrdem campo="notas" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 text-right font-medium">Notas</ThOrdem>
+                  <ThOrdem campo="acumulado" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Acumulado</ThOrdem>
                   <th className="w-12 px-3 py-2.5" />
                 </tr>
               </thead>
