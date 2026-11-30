@@ -93,6 +93,7 @@ class Opcoes:
     tabela_nome: str | None = None
     creditar_conta: bool = False
     demonstracao: bool = False
+    receita: bool = True  # completa endereço/telefone/e-mail dos clientes e pagadores pelo CNPJ (consulta pública)
 
 
 @dataclass
@@ -175,6 +176,7 @@ class Migrador:
             (x.entidade, x.chave): x for x in db.scalars(select(MigReferencia).where(MigReferencia.tenant_id == tenant_id))}
         self.clientes: dict[str, Tomador] = {}  # chave_nome → cliente
         self.pagadores: dict[str, Tomador] = {}
+        self.reaproveitados: set[int] = set()  # cadastros que já estavam na base: a migração não mexe
         self.usuarios: dict[str, Usuario] = {}
         self.areas: dict[str, AreaAtuacao] = {}
         self.contratos: dict[int, Contrato] = {}  # nº de origem → contrato da migração
@@ -238,6 +240,7 @@ class Migrador:
                 ("Áreas", self._areas), (f"Contratos ({len(o.contratos)})", self._contratos), (f"Casos ({len(o.casos)})", self._casos),
                 (f"Regras de cobrança ({len(o.regras_hora) + len(o.regras_fixo)})", self._regras), ("Empresa emissora", self._emissora),
                 (f"Faturas e notas fiscais ({len(o.faturas)} linhas)", self._faturas), ("Pagadores dos contratos", self._pagadores_dos_contratos),
+                ("Dados da Receita (CNPJ)", self._dados_da_receita),
                 (f"Despesas ({len(o.despesas)})", self._despesas)):
             self.progresso(texto)
             passo()
@@ -289,6 +292,7 @@ class Migrador:
                 t = self._tomador_existente(doc, chave)
                 if t is not None:
                     self.marcar("cliente", ident, t.id, {"existente": True}, novo=False)
+                    self.reaproveitados.add(t.id)
                     self.r.ressalva("cliente", d["nome"], "Já estava cadastrado na base: reaproveitado sem alterar nada.")
             else:
                 self.r.existentes["cliente"] += 1
@@ -837,6 +841,7 @@ class Migrador:
             t = self._tomador_existente(doc, chave)
             if t is not None:
                 self.marcar("pagador", chave, t.id, {"existente": True}, novo=False)
+                self.reaproveitados.add(t.id)
         else:
             self.r.existentes["pagador"] += 1
         ficticio = False
@@ -868,6 +873,46 @@ class Migrador:
                             "documento. Informe em --pagadores ou complete o cadastro antes de emitir nota para ele.")
         self.pagadores[chave] = t
         return t
+
+    def _dados_da_receita(self) -> None:
+        """Completa pelo CNPJ (consulta pública da Receita, a mesma do campo CNPJ das telas) o que a origem não trouxe:
+        endereço, telefone e e-mail. Só preenche campo vazio, só grava se a razão social bater com o nome e nunca mexe
+        em cadastro que já estava na base. Falha de consulta vira ressalva: a migração segue."""
+        if not self.op.receita:
+            return
+        vistos: set[int] = set()
+        for t in [*self.clientes.values(), *self.pagadores.values()]:
+            if t is None or t.id in vistos or t.id in self.reaproveitados:
+                continue
+            vistos.add(t.id)
+            doc = so_digitos(t.cpf_cnpj)
+            if len(doc) != 14:
+                continue
+            try:
+                d = consultar_receita(doc)
+            except Exception as e:  # sem internet, CNPJ inexistente, serviço fora
+                self.r.ressalva("receita", t.nome, f"Não deu para consultar o CNPJ {doc} na Receita ({e}): endereço não completado.")
+                continue
+            if not d:
+                continue
+            if not razao_bate(t.nome, d.get("razao_social") or ""):
+                self.r.ressalva("receita", t.nome, f"O CNPJ {doc} é de “{d.get('razao_social')}” na Receita, nome diferente do "
+                                "cadastro: nada foi completado. Confira o documento.")
+                continue
+            if d.get("situacao") and d["situacao"] != "ATIVA":
+                self.r.ressalva("receita", t.nome, f"CNPJ {doc} está {d['situacao']} na Receita.")
+            mudou = False
+            limites = {"cep": 8, "logradouro": 150, "numero": 10, "complemento": 60, "bairro": 80, "cidade": 80, "uf": 2, "telefone": 20}
+            for k, n in limites.items():
+                if not getattr(t, k) and d.get(k):
+                    setattr(t, k, str(d[k])[:n])
+                    mudou = True
+            if not t.emails and "@" in (d.get("email") or ""):
+                t.emails = [d["email"]]
+                mudou = True
+            if mudou:
+                self.r.criados["cadastro_completado_pela_receita"] += 1
+        self.db.flush()
 
     def _pagadores_dos_contratos(self) -> None:
         """Contrato em que TODAS as notas saíram para o mesmo pagador, diferente do cliente: ele vira o pagador do contrato."""
@@ -1471,6 +1516,23 @@ def _gravar(r: Relatorio, simulacao: bool) -> list[Path]:
     return arquivos
 
 
+def consultar_receita(cnpj: str) -> dict | None:
+    """Consulta pública do CNPJ (BrasilAPI / minhareceita, com cache). Separada para os testes trocarem."""
+    from app.core.cnpj import buscar
+
+    return buscar(cnpj)
+
+
+def razao_bate(nome: str, razao: str) -> bool:
+    """Mesmo nome, ignorando acento, pontuação e a forma da sociedade (S/A, S.A., Ltda, ME...)."""
+    fora = {"sa", "s", "a", "ltda", "me", "epp", "eireli", "ss"}
+
+    def k(v: str) -> str:
+        return " ".join(p for p in chave_nome(v).split() if p not in fora)
+    a, b = k(nome), k(razao)
+    return bool(a) and (a == b or a.startswith(b) or b.startswith(a))
+
+
 def migrar(db: Session, tenant_id: int, origem: Origem, op: Opcoes, progresso=None) -> Relatorio:
     """Roda a importação de um escritório nesta sessão. Com dry_run (ou em qualquer erro), desfaz tudo.
     É o mesmo caminho para o comando de terminal e para a tela do painel (simulação e gravação)."""
@@ -1490,7 +1552,7 @@ def migrar(db: Session, tenant_id: int, origem: Origem, op: Opcoes, progresso=No
 # ------------------------------------------------------------------------------------------------ terminal
 def _opcoes(a) -> Opcoes:
     op = Opcoes(dry_run=a.dry_run, emissora_cnpj=a.emissora_cnpj, creditar_conta=a.creditar_conta,
-                demonstracao=a.completar_demonstracao, tabela_nome=a.tabela_nome)
+                demonstracao=a.completar_demonstracao, tabela_nome=a.tabela_nome, receita=not a.sem_receita)
     if a.pagadores:
         for nome, doc in leitura.ler_csv_pares(Path(a.pagadores)):
             doc = so_digitos(doc)
@@ -1537,6 +1599,8 @@ def main(argv: list[str] | None = None) -> Relatorio:
     ap.add_argument("--tabela-preco", help="CSV “cargo;valor_hora” com a tabela de preço das regras por hora")
     ap.add_argument("--tabela-nome", help="nome da tabela de preço (padrão: o nome que as regras por hora citam)")
     ap.add_argument("--creditar-conta", action="store_true", help="lança um crédito na conta de recebimento por fatura quitada")
+    ap.add_argument("--sem-receita", action="store_true",
+                    help="não consulta o CNPJ na Receita para completar endereço, telefone e e-mail dos clientes")
     ap.add_argument("--completar-demonstracao", action="store_true",
                     help="preenche com dados FICTÍCIOS o que a origem não trouxe (só para base de demonstração)")
     a = ap.parse_args(argv)

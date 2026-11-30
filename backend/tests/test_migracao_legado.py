@@ -212,6 +212,15 @@ def contagens(tenant_id: int) -> dict:
                           Lancamento, TabelaPreco, Envolvimento)}
 
 
+@pytest.fixture(scope="module", autouse=True)
+def sem_internet():
+    """A consulta do CNPJ na Receita não sai da máquina nos testes: devolve "nada encontrado"."""
+    mp = pytest.MonkeyPatch()
+    mp.setattr(importar, "consultar_receita", lambda _cnpj: None)
+    yield
+    mp.undo()
+
+
 @pytest.fixture(scope="module")
 def base(cliente):  # noqa: F811
     """Escritório vazio com uma conta de recebimento configurada, migrado uma vez (sem as opções)."""
@@ -538,3 +547,50 @@ def test_sem_a_opcao_nada_ficticio(base):
         assert db.scalar(select(func.count()).select_from(Timesheet).where(Timesheet.tenant_id == t)) == 0
         assert db.scalar(select(func.count()).select_from(Rps).join(Nfse, Nfse.rps_id == Rps.id).where(Nfse.tenant_id == t)) == 4
     assert not base["r"].ficticios
+
+
+# ------------------------------------------------------------------------------------------------ Receita (CNPJ)
+def test_dados_da_receita_completam_so_o_vazio_e_conferem_o_nome(cliente, monkeypatch):  # noqa: F811
+    t = novo_escritorio("legado-receita")
+    consultas = []
+
+    def falsa(cnpj):
+        consultas.append(cnpj)
+        return {"razao_social": "CONSTRUTORA FICTICIA ALFA S.A.", "situacao": "ATIVA", "cep": "04552000",
+                "logradouro": "Rua do Teste", "numero": "109", "complemento": "Andar 2", "bairro": "Vila Teste",
+                "cidade": "Outra Cidade", "uf": "RJ", "telefone": "(11) 3000-0000", "email": "fiscal@alfa.test"}
+
+    monkeypatch.setattr(importar, "consultar_receita", falsa)
+    r = rodar(t)
+    assert consultas == [DOC] and r.criados["cadastro_completado_pela_receita"] == 1
+    with SessionLocal() as db:
+        cli = db.scalar(select(Tomador).where(Tomador.tenant_id == t, Tomador.cpf_cnpj == DOC))
+        assert (cli.cep, cli.logradouro, cli.numero, cli.bairro) == ("04552000", "Rua do Teste", "109", "Vila Teste")
+        assert cli.cidade != "Outra Cidade" or not cli.cidade  # o que a origem trouxe fica
+    # 2ª rodada: nada muda
+    assert rodar(t).alteracoes == 0
+
+    # razão social diferente: não completa e avisa
+    t2 = novo_escritorio("legado-receita-b")
+    monkeypatch.setattr(importar, "consultar_receita", lambda c: {"razao_social": "OUTRA EMPRESA QUALQUER LTDA", "cep": "01000000"})
+    r = rodar(t2)
+    assert r.criados["cadastro_completado_pela_receita"] == 0
+    assert any(x["tipo"] == "receita" and "nome diferente" in x["motivo"] for x in r.ressalvas)
+
+    # consulta fora do ar: segue a migração com ressalva
+    t3 = novo_escritorio("legado-receita-c")
+
+    def fora(_c):
+        raise RuntimeError("serviço fora")
+
+    monkeypatch.setattr(importar, "consultar_receita", fora)
+    r = rodar(t3)
+    assert r.criados["cliente"] >= 1 and any(x["tipo"] == "receita" for x in r.ressalvas)
+
+
+def test_razao_social_ignora_acento_e_forma_da_sociedade():
+    assert importar.razao_bate("Lavvi Empreendimentos Imobiliários S/A.", "LAVVI EMPREENDIMENTOS IMOBILIARIOS S.A.")
+    assert importar.razao_bate("Cyrela Brazil Realty S/A. Empreendimentos e Participações",
+                               "CYRELA BRAZIL REALTY S.A. EMPREENDIMENTOS E PARTICIPACOES")
+    assert not importar.razao_bate("Cyrela Cravina Empreendimentos Imobiliarios Ltda",
+                                   "CYRELA BRAZIL REALTY S.A. EMPREENDIMENTOS E PARTICIPACOES")

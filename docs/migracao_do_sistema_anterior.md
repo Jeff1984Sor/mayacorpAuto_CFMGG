@@ -45,6 +45,7 @@ uv run python -m app.modules.migracao.importar --escritorio <slug> --pasta <past
 | `--pagadores <arquivo.csv>` | CNPJ dos pagadores que não são o cliente |
 | `--emissora-cnpj <cnpj>` | CNPJ da empresa emissora (o escritório). Sem ele: usa a única emissora ativa da base, ou cria uma provisória com o nome do escritório exportador |
 | `--creditar-conta` | lança um crédito na conta de recebimento para cada fatura quitada (na data e pelo valor recebido). Sem a opção, nenhum lançamento bancário é criado |
+| `--sem-receita` | não consulta o CNPJ na Receita (por padrão consulta: ver abaixo) |
 | `--completar-demonstracao` | **só para base de demonstração**: preenche com dados FICTÍCIOS o que a origem não trouxe (ver item 5) |
 
 Os relatórios ficam na pasta de arquivos do escritório, em `migracao_legado/`: o resumo (`.txt`), as ressalvas
@@ -76,7 +77,9 @@ planilha ("✔ confere"), as parcelas de valor fixo que ficarão a cobrar e a li
 ## 4. O que não vem e precisa ser conferido ou recadastrado
 
 - **Empresa emissora**: CNPJ, inscrição municipal, endereço, dados bancários, PIX e certificado.
-- **CNPJ e endereço dos pagadores** que não são o cliente (use `--pagadores`).
+- **CNPJ dos pagadores** que não são o cliente (use `--pagadores`). O endereço vem sozinho da Receita depois que o CNPJ existir.
+
+**Dados da Receita.** Todo cliente ou pagador que a migração criou com CNPJ é consultado na Receita (a mesma consulta pública do campo CNPJ das telas) e ganha o que estiver vazio: endereço, telefone e e-mail. Só grava quando a razão social bate com o nome (ignorando acento e S/A, Ltda...); nome diferente, CNPJ fora de atividade ou consulta fora do ar viram ressalva no relatório e a migração segue. Cadastro que já estava na base não é alterado.
 - **Endereço do cliente** (a origem traz só cidade e UF): necessário para emitir nota.
 - **Notas de despesa**: a origem só informa o número. A data de emissão é estimada pela despesa mais recente da nota e
   a ND entra em aberto, "a confirmar". Se a exportação de faturas trouxer linhas com Tipo da Nota = ND, a data, a

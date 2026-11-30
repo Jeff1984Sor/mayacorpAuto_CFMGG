@@ -78,6 +78,7 @@ Portas já ocupadas por outros sistemas: 3000, 3001, 3007, 3010, 3020, 3030, 800
   - Só acrescenta. O que "é da migração" está em `mig_referencia` (chave de origem → registro): é o que torna a rodada repetível e impede sobrescrever número já usado por outro registro.
   - Nota migrada: `Rps` série `MIG` num lote próprio, `dados_json.migrada`, sem XML/PDF. `rpa_nfse.service.nota_migrada()` é o ponto único que as rotas consultam (PDF, XML, e-mail e cancelamento respondem "Nota emitida no sistema anterior"; nada fala com a prefeitura).
   - Parcela fixa já faturada na origem fica ligada ao item da fatura com a mesma `chave_cobranca` do sistema (`regra:<id>:<data>`), então não reaparece em Itens a faturar. Fatura paga só vira crédito bancário com `--creditar-conta`.
+  - Passo "Dados da Receita" (`_dados_da_receita`, padrão ligado, `--sem-receita` desliga): cliente/pagador criado pela migração com CNPJ ganha endereço, telefone e e-mail vazios pela consulta pública (`app/core/cnpj.buscar`), só se a razão social bater (`razao_bate`). Nos testes `importar.consultar_receita` é trocada (sem internet).
   - `demonstracao.py` (`--completar-demonstracao`): dados FICTÍCIOS para base de demonstração (CNPJ `00.000.NNN`, horas "(demonstração)", pagamento estimado das ND). Nunca roda sem a opção.
 - `app/controle/` (banco `mayajus_controle`): escritórios, planos, contratos e **cobrança pelo Mercado Pago**
   (`cobranca.py` + `mercadopago.py` + `routes_cobranca.py`: mensalidade no dia 1, avulsa, cartão recorrente, régua de e-mails,
