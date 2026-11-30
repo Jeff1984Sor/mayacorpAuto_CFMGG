@@ -23,6 +23,7 @@ from app.core.tenancy import EscritorioNaoIdentificado
 from app.modules.assistente import routes as assistente_routes
 from app.modules.boletos import routes as boletos_routes
 from app.modules.comissoes import routes as comissoes_routes
+from app.modules.equipamentos import routes as equipamentos_routes
 from app.modules.faturamento import envolvimento as faturamento_envolvimento
 from app.modules.faturamento import importar_casos as faturamento_importar_casos
 from app.modules.faturamento import judiciario as faturamento_judiciario
@@ -38,6 +39,10 @@ from app.modules.mcp import oauth as mcp_oauth
 from app.modules.mcp import servidor as mcp_servidor
 from app.modules.pessoas import routes as pessoas_routes
 from app.modules.relatorios import routes as relatorios_routes
+from app.modules.rh import routes as rh_routes
+from app.modules.rh_ausencias import routes as rh_ausencias_routes
+from app.modules.rh_ponto import routes as rh_ponto_routes
+from app.modules.rh_treinamentos import routes as rh_treinamentos_routes
 from app.modules.rpa_nfse import routes as nfse_routes
 from app.modules.rpa_nfse import routes_dashboard, routes_faturas, routes_financeiro, tasks
 from app.modules.tribunais import routes as tribunais_routes
@@ -150,7 +155,7 @@ async def _validacao(_: Request, exc: RequestValidationError):
 
 for r in (auth.router, public.router, hub.router, config.router, nfse_routes.config_router, routes_financeiro.config_router,
           nfse_routes.router, routes_financeiro.router, routes_faturas.router, routes_dashboard.router, ia.router, cnpj.router, comunicador.router, comunicador.ws_router,
-          auditoria.router, assistente_routes.router, faturamento_judiciario.router, faturamento_listas.router, faturamento_planilhas.router, faturamento_importar_casos.router, faturamento_tarefas.router, faturamento_timesheet.router, routes_casos.router, faturamento_envolvimento.router, faturamento_routes.router, routes_revisao.router, financas_routes.router, routes_conciliacao.router, comissoes_routes.router, comissoes_routes.regras_router, boletos_routes.router, relatorios_routes.router, pessoas_routes.router, pessoas_routes.advogados, mcp_oauth.router, mcp_servidor.router,
+          auditoria.router, assistente_routes.router, faturamento_judiciario.router, faturamento_listas.router, faturamento_planilhas.router, faturamento_importar_casos.router, faturamento_tarefas.router, faturamento_timesheet.router, routes_casos.router, faturamento_envolvimento.router, faturamento_routes.router, routes_revisao.router, financas_routes.router, routes_conciliacao.router, comissoes_routes.router, comissoes_routes.regras_router, rh_routes.router, equipamentos_routes.router, rh_ausencias_routes.router, rh_ponto_routes.router, rh_treinamentos_routes.router, boletos_routes.router, relatorios_routes.router, pessoas_routes.router, pessoas_routes.advogados, mcp_oauth.router, mcp_servidor.router,
           tribunais_routes.router, tribunais_protocolo.router, tribunais_config.router, tribunais_config.publico,
           admin_mayacorp.router, cobranca_routes.admin, cobranca_routes.publico, cobranca_routes.meu, ia_admin_routes.router, ia_admin_routes.clientes,
           cadastro_routes.publico, cadastro_routes.admin):

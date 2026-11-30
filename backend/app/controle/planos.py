@@ -17,6 +17,11 @@ RECURSOS: dict[str, str] = {
     "comissoes": "Comissões dos profissionais (regras por cliente, contrato ou caso e conta a pagar)",
     "conciliacao": "Conciliação bancária (extrato do banco × contas a pagar e faturas, com revisão em lote)",
     "claude": "Conector do Claude (MCP): consultar e operar o sistema conversando",
+    "rh": "RH: colaboradores, documentos, remuneração e recibos, organograma, painel e portal do colaborador",
+    "equipamentos": "Equipamentos: inventário, posse e termo de responsabilidade com aceite",
+    "rh_ferias": "Férias e ausências, benefícios e onboarding",
+    "rh_ponto": "Ponto e jornada",
+    "rh_talentos": "Desempenho, recrutamento e treinamentos",
 }
 
 # robôs feitos sob medida, liberados cliente a cliente na ficha do admin (Clientes › Ficha › Robôs liberados)
@@ -28,9 +33,11 @@ ROBOS: dict[str, str] = {
 PADRAO = [
     # nome, mensal, anual (2 meses grátis), usuários, notas/mês, recursos
     ("Solo", "119", "1190", 1, 20, ["gestao", "partes", "relatorios", "claude"]),
-    ("Escritório", "279", "2790", 5, 100, ["gestao", "partes", "boletos", "relatorios", "comissoes", "conciliacao", "claude"]),
-    ("Pro", "549", "5490", 15, 500, ["gestao", "partes", "automacoes", "contador", "boletos", "relatorios", "comissoes", "conciliacao", "claude"]),
-    ("Ilimitado", "990", "9900", 30, None, ["gestao", "partes", "automacoes", "contador", "boletos", "relatorios", "comissoes", "conciliacao", "claude"]),
+    ("Escritório", "279", "2790", 5, 100, ["gestao", "partes", "boletos", "relatorios", "comissoes", "conciliacao", "claude", "rh", "equipamentos"]),
+    ("Pro", "549", "5490", 15, 500, ["gestao", "partes", "automacoes", "contador", "boletos", "relatorios", "comissoes", "conciliacao", "claude",
+                                       "rh", "equipamentos", "rh_ferias", "rh_ponto", "rh_talentos"]),
+    ("Ilimitado", "990", "9900", 30, None, ["gestao", "partes", "automacoes", "contador", "boletos", "relatorios", "comissoes", "conciliacao",
+                                             "claude", "rh", "equipamentos", "rh_ferias", "rh_ponto", "rh_talentos"]),
 ]
 
 
