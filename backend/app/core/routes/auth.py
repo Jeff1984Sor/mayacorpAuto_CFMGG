@@ -316,12 +316,19 @@ def primeiro_acesso(dados: PrimeiroAcessoIn, request: Request, db: DB):
         if controle.chaves_em_uso([k for k in (email, login) if k], exceto_slug=esc.slug if esc else None):
             raise HTTPException(status.HTTP_409_CONFLICT, "Este e-mail ou login já é usado no MayaJus. Escolha outro.")
     ja = [Usuario.email == email] + ([Usuario.login == login] if login else [])
-    if db.scalar(select(Usuario.id).where(or_(*ja))):
+    existentes = list(db.scalars(select(Usuario).where(or_(*ja))))
+    # a pessoa já está na equipe (cadastrada sem acesso, ex.: vinda de uma migração) e ainda não tem senha:
+    # vira o usuário master, sem criar outra; com senha ou sendo de outra pessoa (login de um, e-mail de outro), recusa
+    proprio = existentes[0] if len(existentes) == 1 and existentes[0].email == email else None
+    if existentes and (proprio is None or proprio.senha_hash or proprio.equipe_mayacorp):
         raise HTTPException(status.HTTP_409_CONFLICT, "Este e-mail ou login já existe neste escritório.")
     tenant = db.scalar(select(Tenant).order_by(Tenant.id))
     padrao = perfis.garantir_padrao(db, tenant.id)
-    u = Usuario(tenant_id=tenant.id, nome=dados.nome.strip(), email=email, login=login, perfil=Perfil.admin,
-                senha_hash=hash_senha(dados.senha), convite_pendente=False, ultimo_acesso=agora())
+    u = proprio or Usuario(tenant_id=tenant.id, email=email)
+    u.nome = dados.nome.strip() or u.nome
+    u.login = login or u.login
+    u.perfil, u.senha_hash, u.convite_pendente, u.ultimo_acesso = Perfil.admin, hash_senha(dados.senha), False, agora()
+    u.acesso_sistema, u.ativo, u.tentativas_falhas, u.bloqueado_ate = True, True, 0, None
     perfis.aplicar(u, padrao["Administrador"])
     db.add(u)
     db.flush()

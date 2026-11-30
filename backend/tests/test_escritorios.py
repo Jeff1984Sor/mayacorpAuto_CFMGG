@@ -161,6 +161,20 @@ def test_admin_mayacorp(multi):
     assert r.status_code == 200 and r.json()["convite_pendente"] is False, r.text
     _entrar(c, "beto@souzalima.adv.br", "Beto@2027x")
     assert c.post(f"/api/admin/clientes/{cid}/usuarios/{bid}/senha", headers=carla, json={"senha": "Outra@2027x"}).status_code == 404  # fora do painel MayaCorp a rota nem existe
+    # ficha do usuário no admin: login, perfil e acesso; tirar o acesso corta o login
+    assert "Operador" in c.get(f"/api/admin/clientes/{cid}/usuarios/perfis", headers=adm).json()
+    ficha = {"nome": "Beto Lima", "email": "beto@souzalima.adv.br", "login": "beto.lima", "perfil": "Administrador",
+             "acesso_sistema": True}
+    r = c.put(f"/api/admin/clientes/{cid}/usuarios/{bid}", headers=adm, json=ficha)
+    assert r.status_code == 200 and r.json()["login"] == "beto.lima" and r.json()["perfil"] == "Administrador", r.text
+    _entrar(c, "beto.lima", "Beto@2027x")
+    assert c.put(f"/api/admin/clientes/{cid}/usuarios/{bid}", headers=adm,
+                 json={**ficha, "email": "carla@souzalima.adv.br"}).status_code == 409  # e-mail de outro usuário
+    assert c.put(f"/api/admin/clientes/{cid}/usuarios/{bid}", headers=adm, json={**ficha, "perfil": "Inventado"}).status_code == 400
+    assert c.put(f"/api/admin/clientes/{cid}/usuarios/{bid}", headers=adm, json={**ficha, "acesso_sistema": False}).status_code == 200
+    assert c.post("/api/auth/login", json={"email": "beto.lima", "senha": "Beto@2027x"}).status_code == 401
+    assert c.put(f"/api/admin/clientes/{cid}/usuarios/{bid}", headers=carla, json=ficha).status_code == 404
+    c.put(f"/api/admin/clientes/{cid}/usuarios/{bid}", headers=adm, json=ficha)
     uso = c.get(f"/api/admin/clientes/{cid}/uso", headers=adm).json()
     assert uso["usuarios"] == 2 and uso["limite_usuarios"] == 15 and uso["notas_mes"] == 0
 
@@ -578,6 +592,27 @@ def test_primeiro_acesso_pelo_login_e_primeira_cobranca(multi):
     novos = set(glob.glob(str(tn.pasta_base() / "**" / "outbox" / "*.eml"), recursive=True)) - antes
     assert any("primeiro-acesso?token=" in open(f, encoding="utf8", errors="ignore").read() for f in novos), novos
     assert all(os.path.exists(f) for f in novos)
+    # a pessoa já está na equipe sem acesso (ex.: veio de uma migração): o link de boas-vindas a torna o usuário master
+    from sqlalchemy import select
+
+    from app.controle import service as controle
+    from app.core.db import SessionLocal
+    from app.core.models import Tenant, Usuario
+
+    link = controle.link_primeiro_acesso(r.json()["slug"], "fin@torres.adv.br")
+    token = link.split("token=")[1]
+    with tn.usando(controle.por_slug(r.json()["slug"])), SessionLocal() as db:
+        db.add(Usuario(tenant_id=db.scalar(select(Tenant.id)), nome="Marta Torres", email="marta@torres.adv.br",
+                       acesso_sistema=False))
+        db.commit()
+    corpo = {"token": token, "nome": "Marta Torres", "email": "marta@torres.adv.br", "senha": "Torres@2026x"}
+    r2 = c.post("/api/auth/primeiro-acesso", json=corpo)
+    assert r2.status_code == 200, r2.text
+    with tn.usando(controle.por_slug(r.json()["slug"])), SessionLocal() as db:
+        martas = list(db.scalars(select(Usuario).where(Usuario.email == "marta@torres.adv.br")))
+        assert len(martas) == 1 and martas[0].acesso_sistema and martas[0].senha_hash
+    _entrar(c, "marta@torres.adv.br", "Torres@2026x")
+    assert c.post("/api/auth/primeiro-acesso", json=corpo).status_code == 409  # o master já existe
 
 
 def test_robos_liberados_por_escritorio(multi):

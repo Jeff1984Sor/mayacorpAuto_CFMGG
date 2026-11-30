@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.controle import contratos, faturamento_admin, indicacao, planos, service
 from app.controle.models import Cliente, ContratoCliente, Dominio, ModeloContrato, Plano, SessaoControle
@@ -132,6 +132,14 @@ class UsuarioClienteIn(BaseModel):
 
 class SenhaUsuarioIn(BaseModel):
     senha: str = Field(min_length=1, max_length=200)
+
+
+class UsuarioClienteEdicaoIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    login: str | None = Field(default=None, max_length=60)
+    perfil: str = Field(min_length=1, max_length=60)  # nome de um perfil de acesso do escritório
+    acesso_sistema: bool = True
 
 
 class AtivoIn(BaseModel):
@@ -763,6 +771,59 @@ def ativar_usuario(cid: int, uid: int, dados: AtivoIn, ctx: Painel):
         out = _usuario_out(u)
     ctx.auditar("admin.usuario.ativo", "controle_cliente", cid,
                 descricao=f"{nome_cliente}: {out['email']} {'ativado' if dados.ativo else 'desativado'}")
+    ctx.db.commit()
+    return out
+
+
+@router.get("/clientes/{cid}/usuarios/perfis")
+def perfis_do_cliente(cid: int, ctx: Painel):
+    """Perfis de acesso do escritório (os padrão e os que ele criou), para a ficha do usuário no admin."""
+    from app.core import perfis
+    from app.core.models import PerfilAcesso, Tenant
+
+    with SessaoControle() as db:
+        esc = _esc_do(_escritorio(db, cid))
+    with tenancy.usando(esc), SessionLocal() as db:
+        tenant = db.scalar(select(Tenant).order_by(Tenant.id))
+        perfis.garantir_padrao(db, tenant.id)
+        db.commit()
+        return [p.nome for p in db.scalars(select(PerfilAcesso).where(PerfilAcesso.tenant_id == tenant.id).order_by(PerfilAcesso.id))]
+
+
+@router.put("/clientes/{cid}/usuarios/{uid}")
+def alterar_usuario_do_cliente(cid: int, uid: int, dados: UsuarioClienteEdicaoIn, ctx: Painel):
+    """Ficha do usuário no admin: nome, e-mail, login, perfil e se entra no sistema. A senha fica nos botões próprios."""
+    from app.core import perfis
+    from app.core.models import PerfilAcesso, Usuario
+
+    email = str(dados.email).lower()
+    login = (dados.login or "").strip().lower() or None
+    if login and not re.match(r"^[a-z0-9._-]{3,60}$", login):
+        raise HTTPException(400, "Login: letras, números, ponto, hífen ou sublinhado (3 a 60).")
+    with SessaoControle() as db:
+        c = _escritorio(db, cid)
+        esc, nome_cliente = _esc_do(c), c.nome
+    if service.chaves_em_uso([k for k in (email, login) if k], exceto_slug=esc.slug, exceto_usuario=uid):
+        raise HTTPException(409, "Este e-mail ou login já é usado em outro escritório do MayaJus.")
+    with tenancy.usando(esc), SessionLocal() as db:
+        u = db.get(Usuario, uid)
+        if not u:
+            raise HTTPException(404, "Usuário não encontrado.")
+        outros = [Usuario.email == email] + ([Usuario.login == login] if login else [])
+        if db.scalar(select(Usuario.id).where(Usuario.id != uid, or_(*outros))):
+            raise HTTPException(409, "Já existe outro usuário com este e-mail ou login neste cliente.")
+        perfil = db.scalar(select(PerfilAcesso).where(PerfilAcesso.tenant_id == u.tenant_id, PerfilAcesso.nome == dados.perfil))
+        if not perfil:
+            raise HTTPException(400, "Perfil de acesso não encontrado.")
+        antes = {"nome": u.nome, "email": u.email, "login": u.login, "acesso_sistema": u.acesso_sistema,
+                 "perfil": u.perfil_acesso.nome if u.perfil_acesso else None}
+        u.nome, u.email, u.login, u.acesso_sistema = dados.nome.strip(), email, login, dados.acesso_sistema
+        perfis.aplicar(u, perfil)
+        db.commit()
+        out = _usuario_out(u)
+    depois = {k: out[k] for k in antes}
+    ctx.auditar("admin.usuario.alterar", "controle_cliente", cid, descricao=f"{nome_cliente}: {email}",
+                antes=antes, depois=depois)
     ctx.db.commit()
     return out
 

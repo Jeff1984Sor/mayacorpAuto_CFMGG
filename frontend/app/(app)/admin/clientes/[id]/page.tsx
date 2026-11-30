@@ -30,6 +30,7 @@ import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
 import { Pill } from "@/components/mayacorp/status-badge";
 import { BotaoExcluir } from "@/components/admin/excluir";
+import { UsuarioFicha } from "@/components/admin/usuario-ficha";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -368,6 +369,7 @@ function AbaUsuarios({ cli }: { cli: ClienteSaaS }) {
   const [novo, setNovo] = useState(false);
   const [zerar, setZerar] = useState<UsuarioCliente | null>(null);
   const [definir, setDefinir] = useState<UsuarioCliente | null>(null);
+  const [ficha, setFicha] = useState<UsuarioCliente | null>(null);
   const [senha, setSenha] = useState("");
   const [f, setF] = useState({ nome: "", email: "", perfil: "Administrador", senha: "" });
   const chave = ["admin", "usuarios", cli.id];
@@ -462,6 +464,7 @@ function AbaUsuarios({ cli }: { cli: ClienteSaaS }) {
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Nome</th>
+                <th className="px-3 py-2.5 font-medium">Login</th>
                 <th className="px-3 py-2.5 font-medium">Perfil</th>
                 <th className="px-3 py-2.5 font-medium">Último acesso</th>
                 <th className="px-3 py-2.5 font-medium">Ativo</th>
@@ -472,7 +475,14 @@ function AbaUsuarios({ cli }: { cli: ClienteSaaS }) {
               {lista.data.map((u) => (
                 <tr key={u.id} className={u.ativo ? "" : "opacity-60"}>
                   <td className="px-4 py-3">
-                    <p className="font-medium">{u.nome}</p>
+                    <button
+                      type="button"
+                      onClick={() => setFicha(u)}
+                      className="text-left font-medium hover:text-info-ink hover:underline"
+                      title="Abrir a ficha do usuário"
+                    >
+                      {u.nome}
+                    </button>
                     <p className="text-xs text-muted-foreground">
                       {u.email}
                       {u.convite_pendente && (
@@ -480,7 +490,11 @@ function AbaUsuarios({ cli }: { cli: ClienteSaaS }) {
                       )}
                     </p>
                   </td>
-                  <td className="px-3 py-3">{u.perfil}</td>
+                  <td className="px-3 py-3 font-mono text-xs">{u.login ?? <span className="font-sans text-muted-foreground">—</span>}</td>
+                  <td className="px-3 py-3">
+                    {u.perfil}
+                    {!u.acesso_sistema && <Pill className="ml-1.5">sem acesso</Pill>}
+                  </td>
                   <td className="px-3 py-3 text-xs">
                     {u.ultimo_acesso ? dataHora(u.ultimo_acesso) : "nunca"}
                   </td>
@@ -603,6 +617,7 @@ function AbaUsuarios({ cli }: { cli: ClienteSaaS }) {
           />
         </Field>
       </FormDialog>
+      <UsuarioFicha clienteId={cli.id} usuario={ficha} onOpenChange={(o) => !o && setFicha(null)} />
       <ConfirmDialog
         open={!!zerar}
         onOpenChange={(o) => !o && setZerar(null)}
