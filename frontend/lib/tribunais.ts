@@ -532,6 +532,8 @@ export interface FiltrosVarredura {
   q?: string;
   so_clientes?: boolean;
   pagina?: number;
+  /** campo da coluna ("partes") ou "-partes" para decrescente */
+  ordem?: string;
 }
 
 export const POR_PAGINA_ENCONTRADOS = 100;
@@ -545,6 +547,7 @@ export function useVarredura(id: number | null, f: FiltrosVarredura, acompanhar:
         status: f.status || undefined,
         q: f.q || undefined,
         so_clientes: f.so_clientes || undefined,
+        ordem: f.ordem || undefined,
         pagina: f.pagina ?? 1,
         por_pagina: POR_PAGINA_ENCONTRADOS,
       }),
@@ -569,6 +572,8 @@ export interface FiltrosProcessos {
   com_intimacao?: boolean;
   sem_caso?: boolean;
   pagina?: number;
+  /** campo da coluna ("partes") ou "-partes" para decrescente */
+  ordem?: string;
 }
 
 export const POR_PAGINA_PROCESSOS = 50;
@@ -585,6 +590,7 @@ export function useProcessos(f: FiltrosProcessos) {
         responsavel_id: f.responsavel_id || undefined,
         com_intimacao: f.com_intimacao || undefined,
         sem_caso: f.sem_caso || undefined,
+        ordem: f.ordem || undefined,
         pagina: f.pagina ?? 1,
         por_pagina: POR_PAGINA_PROCESSOS,
       }),

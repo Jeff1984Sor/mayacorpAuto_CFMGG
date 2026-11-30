@@ -7,8 +7,9 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, and_, case, func, or_, select, type_coerce
 
+from app.core import ordem as ordem_
 from app.core.deps import Admin, Ctx, Operador
 from app.core.documentos import so_digitos
 from app.core.schemas import Mensagem, Pagina
@@ -58,7 +59,7 @@ def listar(
     lote_id: int | None = None, de: date | None = None, ate: date | None = None,
     tipo: str | None = Query(None, pattern="^(honorarios|despesas|robo)$"), contrato_id: int | None = None,
     sem_nfse: bool = False, pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200),
-    tomador_id: int | None = None,
+    tomador_id: int | None = None, ordem: str | None = None,
 ):
     base = select(Fatura).outerjoin(Nfse, Fatura.nfse_id == Nfse.id).outerjoin(Tomador, Fatura.tomador_id == Tomador.id)
     f = [Fatura.tenant_id == ctx.tenant_id]
@@ -98,8 +99,16 @@ def listar(
     if ate:
         f.append(Fatura.data_emissao <= ate)
     total = ctx.db.scalar(select(func.count()).select_from(base.where(*f).subquery())) or 0
-    itens = list(ctx.db.scalars(base.where(*f).order_by(Fatura.data_emissao.desc(), Fatura.id.desc())
-                                .offset((pagina - 1) * por_pagina).limit(por_pagina)))
+    colunas = {
+        "codigo": Fatura.numero, "nfse_numero": Nfse.numero, "tomador_nome": ordem_.texto(Tomador.nome),
+        "data_emissao": Fatura.data_emissao, "data_vencimento": Fatura.data_vencimento,
+        "total": Fatura.valor - func.coalesce(Fatura.desconto, 0) + func.coalesce(Fatura.juros, 0),
+        # a mesma regra de faturas.situacao(): aberta e vencida antes de hoje = "vencida"
+        "situacao": case((and_(Fatura.status == StatusFatura.aberta, Fatura.data_vencimento < hoje), "vencida"),
+                         else_=type_coerce(Fatura.status, String)),
+    }
+    stmt = ordem_.ordenar(base.where(*f), ordem, colunas, [Fatura.data_emissao.desc(), Fatura.id.desc()])
+    itens = list(ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina)))
     casos = faturas.casos_das_faturas(ctx.db, [x.id for x in itens])
     return Pagina[FaturaOut](itens=[fatura_out(x, casos) for x in itens], total=total, pagina=pagina,
                              por_pagina=por_pagina)

@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from sqlalchemy import func, select
 
+from app.core import ordem as ordem_
 from app.core import tenancy
 from app.core.deps import Admin, Ctx, Operador
 from app.core.schemas import Mensagem, Pagina
@@ -127,10 +128,19 @@ async def enviar_extrato(ctx: Operador, arquivo: UploadFile = File(...)):
 
 
 @router.get("/extratos", response_model=Pagina[ExtratoOut])
-def listar_extratos(ctx: Ctx, pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=100)):
+def listar_extratos(ctx: Ctx, pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=100),
+                    ordem: str | None = None):
     f = [Extrato.tenant_id == ctx.tenant_id]
     total = ctx.db.scalar(select(func.count()).select_from(Extrato).where(*f)) or 0
-    itens = ctx.db.scalars(select(Extrato).where(*f).order_by(Extrato.id.desc()).offset((pagina - 1) * por_pagina).limit(por_pagina))
+    colunas = {
+        "arquivo_nome": ordem_.texto(Extrato.arquivo_nome), "periodo_de": Extrato.periodo_de,
+        "valor_creditos": Extrato.valor_creditos, "valor_conciliado": Extrato.valor_conciliado,
+        "notas_baixadas": Extrato.notas_baixadas,
+        # coluna Conciliação: a fração dos créditos conciliados (extrato sem créditos fica no fim)
+        "conciliacao": Extrato.qtd_conciliados * 1.0 / func.nullif(Extrato.qtd_creditos, 0),
+    }
+    stmt = ordem_.ordenar(select(Extrato).where(*f), ordem, colunas, [Extrato.id.desc()])
+    itens = ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina))
     return Pagina[ExtratoOut](itens=[ExtratoOut.model_validate(e) for e in itens], total=total, pagina=pagina,
                               por_pagina=por_pagina)
 

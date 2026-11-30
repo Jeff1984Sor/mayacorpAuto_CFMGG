@@ -197,7 +197,7 @@ export default function FluxoCaixaPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      <tr className="bg-muted/20">
+                      <tr className="bg-muted/20" data-fixa>
                         <td className="px-4 py-2 font-mono text-xs text-muted-foreground">{data(periodo.de)}</td>
                         <td colSpan={5} className="px-3 py-2 font-medium text-muted-foreground">
                           Saldo anterior

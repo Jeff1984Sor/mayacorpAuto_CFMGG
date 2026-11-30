@@ -3,6 +3,7 @@ from datetime import date, datetime, time
 from fastapi import APIRouter, Query
 from sqlalchemy import func, or_, select
 
+from app.core import ordem as ordem_
 from app.core.deps import Admin
 from app.core.models import Auditoria
 from app.core.schemas import AuditoriaOut, Pagina
@@ -20,6 +21,7 @@ def listar(
     ate: date | None = None,
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(25, ge=1, le=200),
+    ordem: str | None = None,
 ):
     filtro = [Auditoria.tenant_id == ctx.tenant_id]
     if q:
@@ -34,8 +36,11 @@ def listar(
     if ate:
         filtro.append(Auditoria.criado_em <= datetime.combine(ate, time.max))
     total = ctx.db.scalar(select(func.count()).select_from(Auditoria).where(*filtro)) or 0
-    itens = ctx.db.scalars(
-        select(Auditoria).where(*filtro).order_by(Auditoria.id.desc()).offset((pagina - 1) * por_pagina).limit(por_pagina)
-    )
+    colunas = {
+        "criado_em": Auditoria.criado_em, "usuario_nome": ordem_.texto(func.coalesce(Auditoria.usuario_nome, "Robô")),
+        "acao": ordem_.texto(Auditoria.acao), "descricao": ordem_.texto(Auditoria.descricao), "ip": Auditoria.ip,
+    }
+    stmt = ordem_.ordenar(select(Auditoria).where(*filtro), ordem, colunas, [Auditoria.id.desc()])
+    itens = ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina))
     return Pagina[AuditoriaOut](itens=[AuditoriaOut.model_validate(a) for a in itens], total=total, pagina=pagina,
                                 por_pagina=por_pagina)

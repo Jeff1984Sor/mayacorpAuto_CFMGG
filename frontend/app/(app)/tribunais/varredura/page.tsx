@@ -28,6 +28,7 @@ import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { Pagination, SearchInput, TableCard, TableSkeleton, Toolbar } from "@/components/mayacorp/data-table";
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { Field, NativeSelect } from "@/components/mayacorp/form";
+import { ThOrdem, useOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { SemAcesso } from "@/components/mayacorp/sem-acesso";
 import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
@@ -505,8 +506,9 @@ function Resultado({
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirmarTodos, setConfirmarTodos] = useState(false);
   const [encerrar, setEncerrar] = useState(false);
+  const { ordem, alternar } = useOrdem("", () => setPagina(1));
 
-  const filtros = { tribunal, status, q, so_clientes: soClientes, pagina };
+  const filtros = { tribunal, status, q, so_clientes: soClientes, pagina, ordem };
   const r = useVarredura(id, filtros, coletandoAqui);
   const v = r.data;
   const itens = v?.encontrados ?? [];
@@ -667,7 +669,7 @@ function Resultado({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-245 text-sm">
+            <table className="w-full min-w-245 text-sm" data-ordem-servidor>
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="w-10 px-4 py-2.5">
@@ -680,12 +682,24 @@ function Resultado({
                       />
                     )}
                   </th>
-                  <th className="px-3 py-2.5 font-medium">Processo</th>
-                  <th className="px-3 py-2.5 font-medium">Partes</th>
-                  <th className="px-3 py-2.5 font-medium">Classe e órgão</th>
-                  <th className="px-3 py-2.5 font-medium">Última comunicação</th>
-                  <th className="px-3 py-2.5 font-medium">Possível cliente</th>
-                  <th className="px-3 py-2.5 font-medium">Situação</th>
+                  <ThOrdem campo="processo" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Processo
+                  </ThOrdem>
+                  <ThOrdem campo="partes" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Partes
+                  </ThOrdem>
+                  <ThOrdem campo="classe" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Classe e órgão
+                  </ThOrdem>
+                  <ThOrdem campo="ultima_comunicacao" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Última comunicação
+                  </ThOrdem>
+                  <ThOrdem campo="cliente" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Possível cliente
+                  </ThOrdem>
+                  <ThOrdem campo="situacao" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Situação
+                  </ThOrdem>
                 </tr>
               </thead>
               <tbody className="divide-y">

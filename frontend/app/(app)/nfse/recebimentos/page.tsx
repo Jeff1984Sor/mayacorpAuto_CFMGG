@@ -18,6 +18,7 @@ import { useAuth } from "@/lib/auth";
 import { data, dataHora, moeda, numero, toNum } from "@/lib/format";
 import type { ExtratoDetalhe, ExtratoOut } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 
 function Upload() {
   const qc = useQueryClient();
@@ -112,15 +113,15 @@ export default function RecebimentosPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table data-ordem-servidor className="w-full text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Arquivo</th>
-                  <th className="hidden px-3 py-2.5 font-medium md:table-cell">Período</th>
-                  <th className="px-3 py-2.5 font-medium">Conciliação</th>
-                  <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Créditos</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Conciliado</th>
-                  <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">Notas baixadas</th>
+                  <ThOrdem campo="arquivo_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Arquivo</ThOrdem>
+                  <ThOrdem campo="periodo_de" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium md:table-cell">Período</ThOrdem>
+                  <ThOrdem campo="conciliacao" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Conciliação</ThOrdem>
+                  <ThOrdem campo="valor_creditos" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Créditos</ThOrdem>
+                  <ThOrdem campo="valor_conciliado" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 text-right font-medium">Conciliado</ThOrdem>
+                  <ThOrdem campo="notas_baixadas" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">Notas baixadas</ThOrdem>
                 </tr>
               </thead>
               <tbody className="divide-y">

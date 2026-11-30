@@ -9,8 +9,9 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
+from app.core import ordem as ordem_
 from app.core.deps import Ctx, Operador
 from app.core.documentos import formatar_documento, so_digitos
 from app.core.models import Usuario
@@ -222,7 +223,7 @@ def resumos(ctx, pessoas: list[Pessoa]) -> list[PessoaResumo]:
     saida = []
     for p in pessoas:
         doc = service.documento(p)
-        end = next((e for e in (p.enderecos or []) if e.get("principal")), next(iter(p.enderecos or []), {})) or {}
+        end = _endereco_principal(p)
         saida.append(PessoaResumo(
             id=p.id, nome=p.nome, tipo_pessoa=p.tipo_pessoa, tipo_pessoa_nome=ROTULOS["tipo_pessoa"].get(p.tipo_pessoa, p.tipo_pessoa),
             cpf_cnpj=doc, documento_formatado=formatar_documento(doc) if doc else p.documento_parcial,
@@ -389,10 +390,30 @@ def buscar(ctx: Ctx, q: str = Query(min_length=1, max_length=100), limite: int =
     return resumos(ctx, list(ctx.db.scalars(sel.order_by(Pessoa.nome).limit(limite))))
 
 
+def _endereco_principal(p: Pessoa) -> dict:
+    return next((e for e in (p.enderecos or []) if e.get("principal")), next(iter(p.enderecos or []), {})) or {}
+
+
+def _chave_cidade(p: Pessoa) -> tuple:
+    e = _endereco_principal(p)
+    return (normalizar_nome(e.get("cidade")), (e.get("uf") or "").upper()) if (e.get("cidade") or e.get("uf")) else ()
+
+
+def _chave_oab(ctx, pessoas: list[Pessoa]):
+    adv = _advogados(ctx, [p.id for p in pessoas])
+
+    def chave(p: Pessoa) -> tuple:
+        oabs = sorted(adv[p.id].oabs, key=lambda o: not o.principal) if p.id in adv else []
+        return ((oabs[0].uf or "").upper(), oabs[0].numero.zfill(10)) if oabs else ()
+    return chave
+
+
 @router.get("", response_model=Pagina[PessoaResumo])
 def listar(ctx: Ctx, q: str | None = None, tipo: str | None = None, eh_cliente: bool | None = None, eh_advogado: bool | None = None,
            cidade: str | None = None, uf: str | None = None, ativo: bool | None = True, pagina: int = Query(1, ge=1),
-           por_pagina: int = Query(50, ge=1, le=200)):
+           por_pagina: int = Query(50, ge=1, le=200), ordem: str | None = None):
+    """`ordem`: nome, cpf_cnpj, tipo_pessoa_nome, ativo e cliente_id no banco; cidade e oabs (que moram em lista JSON /
+    outra tabela) depois da leitura, aqui mesmo: a lista inteira já é lida para o filtro de cidade."""
     from app.modules.rpa_nfse.models import Tomador
 
     sel = select(Pessoa).where(Pessoa.tenant_id == ctx.tenant_id, Pessoa.mesclada_em_id.is_(None))
@@ -408,11 +429,21 @@ def listar(ctx: Ctx, q: str | None = None, tipo: str | None = None, eh_cliente: 
     if eh_advogado is not None:
         de_adv = select(Advogado.pessoa_id).where(Advogado.tenant_id == ctx.tenant_id)
         sel = sel.where(Pessoa.id.in_(de_adv) if eh_advogado else Pessoa.id.not_in(de_adv))
-    todas = list(ctx.db.scalars(sel.order_by(Pessoa.nome, Pessoa.id)))
+    colunas = {
+        "nome": ordem_.texto(Pessoa.nome_normalizado), "cpf_cnpj": func.coalesce(Pessoa.cnpj, Pessoa.cpf, Pessoa.documento_parcial),
+        "tipo_pessoa_nome": case(ROTULOS["tipo_pessoa"], value=Pessoa.tipo_pessoa, else_=Pessoa.tipo_pessoa), "ativo": Pessoa.ativo,
+        "cliente_id": select(Tomador.id).where(Tomador.pessoa_id == Pessoa.id).limit(1).correlate(Pessoa).scalar_subquery(),
+    }
+    todas = list(ctx.db.scalars(ordem_.ordenar(sel, ordem, colunas, [Pessoa.nome, Pessoa.id])))
     if cidade or uf:  # endereços ficam em lista: o filtro é feito aqui
         alvo_c, alvo_uf = normalizar_nome(cidade), (uf or "").upper()
         todas = [p for p in todas if any((not alvo_c or normalizar_nome(e.get("cidade")) == alvo_c)
                                          and (not alvo_uf or (e.get("uf") or "").upper() == alvo_uf) for e in p.enderecos or [])]
+    if (campo := (ordem or "").lstrip("-")) in ("cidade", "oabs"):
+        chave = _chave_cidade if campo == "cidade" else _chave_oab(ctx, todas)
+        com = [p for p in todas if chave(p)]
+        com.sort(key=chave, reverse=(ordem or "").startswith("-"))  # estável: o desempate continua sendo o nome
+        todas = com + [p for p in todas if not chave(p)]  # vazio sempre no fim
     ini = (pagina - 1) * por_pagina
     return Pagina[PessoaResumo](itens=resumos(ctx, todas[ini:ini + por_pagina]), total=len(todas), pagina=pagina,
                                 por_pagina=por_pagina)

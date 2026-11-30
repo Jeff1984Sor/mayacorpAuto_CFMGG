@@ -31,6 +31,7 @@ import { useAuth } from "@/lib/auth";
 import { data, documento, moeda, numero, toNum } from "@/lib/format";
 import type { FaturaOut, ResumoFaturas, SituacaoFatura } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 
 const CARDS: { s: SituacaoFatura; l: string; i: React.ComponentType<{ className?: string }>; tom: string }[] = [
   { s: "aberta", l: "Emitidas", i: Wallet, tom: "bg-brand/12 text-info-ink" },
@@ -177,7 +178,7 @@ export default function FaturasPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table data-ordem-servidor className="w-full text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="w-10 px-4 py-2.5">
@@ -188,16 +189,16 @@ export default function FaturasPage() {
                       aria-label="Selecionar página"
                     />
                   </th>
-                  <th className="px-3 py-2.5 font-medium">Fatura</th>
-                  <th className="hidden px-3 py-2.5 font-medium md:table-cell">NFS-e</th>
-                  <th className="px-3 py-2.5 font-medium">Cliente</th>
-                  <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Emissão</th>
-                  <th className="px-3 py-2.5 font-medium">Vencimento</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Valor bruto</th>
+                  <ThOrdem campo="codigo" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Fatura</ThOrdem>
+                  <ThOrdem campo="nfse_numero" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium md:table-cell">NFS-e</ThOrdem>
+                  <ThOrdem campo="tomador_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Cliente</ThOrdem>
+                  <ThOrdem campo="data_emissao" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium lg:table-cell">Emissão</ThOrdem>
+                  <ThOrdem campo="data_vencimento" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Vencimento</ThOrdem>
+                  <ThOrdem campo="total" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 text-right font-medium">Valor bruto</ThOrdem>
                   <th className="px-3 py-2.5 text-right font-medium" title="Valor bruto menos as retenções federais da nota (IR, PIS, COFINS, CSLL)">
                     Valor líquido
                   </th>
-                  <th className="px-3 py-2.5 font-medium">Situação</th>
+                  <ThOrdem campo="situacao" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Situação</ThOrdem>
                 </tr>
               </thead>
               <tbody className="divide-y">

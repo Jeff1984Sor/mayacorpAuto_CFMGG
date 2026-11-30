@@ -269,7 +269,7 @@ export default function ExtratoPage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              <tr className="bg-muted/20">
+              <tr className="bg-muted/20" data-fixa>
                 <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{data(e.de)}</td>
                 <td className="px-3 py-2.5 font-medium text-muted-foreground" colSpan={4}>
                   Saldo anterior

@@ -9,6 +9,7 @@ import { Pagination, SearchInput, TableCard, TableSkeleton, Toolbar } from "@/co
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { SemAcesso } from "@/components/mayacorp/sem-acesso";
 import { NativeSelect } from "@/components/mayacorp/form";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { Pill } from "@/components/mayacorp/status-badge";
 import { UserAvatar } from "@/components/mayacorp/user-avatar";
@@ -106,14 +107,14 @@ export default function AuditoriaPage() {
           <EmptyState icone={ScrollText} titulo="Nenhum registro" descricao="As ações sensíveis aparecem aqui automaticamente." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table data-ordem-servidor className="w-full text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Quando</th>
-                  <th className="px-3 py-2.5 font-medium">Quem</th>
-                  <th className="px-3 py-2.5 font-medium">Ação</th>
-                  <th className="px-3 py-2.5 font-medium">O quê</th>
-                  <th className="hidden px-3 py-2.5 font-medium md:table-cell">IP</th>
+                  <ThOrdem campo="criado_em" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Quando</ThOrdem>
+                  <ThOrdem campo="usuario_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Quem</ThOrdem>
+                  <ThOrdem campo="acao" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Ação</ThOrdem>
+                  <ThOrdem campo="descricao" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">O quê</ThOrdem>
+                  <ThOrdem campo="ip" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium md:table-cell">IP</ThOrdem>
                   <th className="w-10" />
                 </tr>
               </thead>

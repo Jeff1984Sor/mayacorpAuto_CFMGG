@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
 
+from app.core import ordem as ordem_
 from app.core.deps import Ctx, Operador
 from app.core.documentos import so_digitos
 from app.core.schemas import Mensagem, Pagina, Schema
@@ -332,11 +333,15 @@ _STATUS = "^(rascunho|em_remessa|registrado|rejeitado|pago|baixado|em_protesto|p
 @router.get("", response_model=Pagina[BoletoOut])
 def listar(ctx: Ctx, q: str | None = None, status: str | None = Query(None, pattern=_STATUS),
            convenio_id: int | None = None, de: date | None = None, ate: date | None = None,
-           pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200)):
+           pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200), ordem: str | None = None):
     f = _filtros(ctx, q, status, convenio_id, de, ate)
     total = ctx.db.scalar(select(func.count()).select_from(Boleto).where(*f)) or 0
-    itens = ctx.db.scalars(select(Boleto).where(*f).order_by(Boleto.id.desc())
-                           .offset((pagina - 1) * por_pagina).limit(por_pagina))
+    colunas = {"seu_numero": ordem_.texto(Boleto.seu_numero), "nosso_numero": Boleto.nosso_numero,
+               "pagador_nome": ordem_.texto(Boleto.pagador_nome), "pagador_documento": Boleto.pagador_documento,
+               "data_vencimento": Boleto.data_vencimento, "valor": Boleto.valor, "status": Boleto.status,
+               "data_emissao": Boleto.data_emissao, "data_pagamento": Boleto.data_pagamento}
+    stmt = ordem_.ordenar(select(Boleto).where(*f), ordem, colunas, [Boleto.id.desc()])
+    itens = ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina))
     return Pagina[BoletoOut](itens=[boleto_out(b) for b in itens], total=total, pagina=pagina, por_pagina=por_pagina)
 
 

@@ -41,6 +41,7 @@ import { usePaginado } from "@/hooks/use-paginado";
 import { useAuth } from "@/lib/auth";
 import { data, documento, moeda, numero } from "@/lib/format";
 import type { FiltroNotas, NfseOut } from "@/lib/types";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 
 export default function NotasPage() {
   const router = useRouter();
@@ -143,7 +144,7 @@ export default function NotasPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table data-ordem-servidor className="w-full text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="w-10 px-4 py-2.5">
@@ -157,13 +158,13 @@ export default function NotasPage() {
                       aria-label="Selecionar página"
                     />
                   </th>
-                  <th className="px-3 py-2.5 font-medium">Nº NFS-e</th>
-                  <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Verificação</th>
-                  <th className="px-3 py-2.5 font-medium">Emissão</th>
-                  <th className="px-3 py-2.5 font-medium">Tomador</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Valor</th>
-                  <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">ISS</th>
-                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <ThOrdem campo="numero" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Nº NFS-e</ThOrdem>
+                  <ThOrdem campo="cod_verificacao" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 font-medium lg:table-cell">Verificação</ThOrdem>
+                  <ThOrdem campo="data_emissao" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Emissão</ThOrdem>
+                  <ThOrdem campo="tomador_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Tomador</ThOrdem>
+                  <ThOrdem campo="valor" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 text-right font-medium">Valor</ThOrdem>
+                  <ThOrdem campo="iss" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">ISS</ThOrdem>
+                  <ThOrdem campo="status" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Status</ThOrdem>
                   <th className="w-12 px-3 py-2.5" />
                 </tr>
               </thead>

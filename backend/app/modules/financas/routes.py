@@ -7,8 +7,9 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 
+from app.core import ordem as ordem_
 from app.core import tenancy
 from app.core.deps import Admin, Ctx, Operador
 from app.core.models import Usuario
@@ -673,12 +674,26 @@ def _filtro_cp(ctx, q, categoria_id, subcategoria_id, status, de, ate, fornecedo
 def contas_pagar(ctx: Ctx, q: str | None = None, categoria_id: int | None = None, subcategoria_id: int | None = None,
                  status: str | None = Query(None, pattern="^(pendente|atrasado|pago|aberto)$"), de: date | None = None,
                  ate: date | None = None, fornecedor_id: int | None = None, funcionario_id: int | None = None,
-                 pagina: int = Query(1, ge=1), por_pagina: int = Query(100, ge=1, le=500)):
+                 pagina: int = Query(1, ge=1), por_pagina: int = Query(100, ge=1, le=500), ordem: str | None = None):
     if service.estender_recorrencias(ctx.db, ctx.tenant_id):
         ctx.db.commit()
     f = _filtro_cp(ctx, q, categoria_id, subcategoria_id, status, de, ate, fornecedor_id, funcionario_id)
-    todas = list(ctx.db.scalars(select(ContaPagar).where(*f).order_by(ContaPagar.data_vencimento, ContaPagar.id)))
     hoje = date.today()
+    # os KPIs somam o filtro inteiro (não a página), então a ordem só decide quais contas caem em cada página
+    favorecido = func.coalesce(
+        select(Fornecedor.nome).where(Fornecedor.id == ContaPagar.fornecedor_id).correlate(ContaPagar).scalar_subquery(),
+        select(Usuario.nome).where(Usuario.id == ContaPagar.funcionario_id).correlate(ContaPagar).scalar_subquery(),
+        func.nullif(ContaPagar.favorecido, ""), ContaPagar.descricao)  # o mesmo que a tela mostra (service._favorecido)
+    colunas = {
+        "data_vencimento": ContaPagar.data_vencimento, "favorecido_nome": ordem_.texto(favorecido),
+        "categoria_nome": ordem_.texto(select(CategoriaFinanceira.nome).where(CategoriaFinanceira.id == ContaPagar.categoria_id)
+                                       .correlate(ContaPagar).scalar_subquery()),
+        "valor": ContaPagar.valor, "data_pagamento": ContaPagar.data_pagamento, "documento": ContaPagar.documento,
+        # atrasado → pendente → pago (o mesmo cálculo de ContaPagar.status)
+        "status": case((ContaPagar.data_pagamento.is_not(None), 2), (ContaPagar.data_vencimento < hoje, 0), else_=1),
+    }
+    stmt = ordem_.ordenar(select(ContaPagar).where(*f), ordem, colunas, [ContaPagar.data_vencimento, ContaPagar.id])
+    todas = list(ctx.db.scalars(stmt))
     soma = lambda xs: service.q2(sum((x.valor for x in xs), Decimal(0)))  # noqa: E731
     abertas = [c for c in todas if not c.data_pagamento]
     atrasadas = [c for c in abertas if c.data_vencimento < hoje]

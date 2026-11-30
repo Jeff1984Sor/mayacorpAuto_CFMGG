@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { linhaClicavel, Pagination, SearchInput, Segmented, TableCard, TableSkeleton, Toolbar } from "@/components/mayacorp/data-table";
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { NativeSelect } from "@/components/mayacorp/form";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { SemAcesso } from "@/components/mayacorp/sem-acesso";
 import { StatusBadge } from "@/components/mayacorp/status-badge";
@@ -169,15 +170,15 @@ export default function PessoasPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-sm">
+            <table data-ordem-servidor className="w-full min-w-[860px] text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Nome</th>
-                  <th className="px-3 py-2.5 font-medium">Tipo</th>
-                  <th className="px-3 py-2.5 font-medium">CPF / CNPJ</th>
-                  <th className="px-3 py-2.5 font-medium">OAB</th>
-                  <th className="px-3 py-2.5 font-medium">Cidade</th>
-                  <th className="px-3 py-2.5 font-medium">Situação</th>
+                  <ThOrdem campo="nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Nome</ThOrdem>
+                  <ThOrdem campo="tipo_pessoa_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Tipo</ThOrdem>
+                  <ThOrdem campo="cpf_cnpj" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">CPF / CNPJ</ThOrdem>
+                  <ThOrdem campo="oabs" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">OAB</ThOrdem>
+                  <ThOrdem campo="cidade" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Cidade</ThOrdem>
+                  <ThOrdem campo="ativo" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Situação</ThOrdem>
                   <th className="w-10 px-3 py-2.5">
                     <span className="sr-only">Ações</span>
                   </th>

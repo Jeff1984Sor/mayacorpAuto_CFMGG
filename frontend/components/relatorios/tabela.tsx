@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
 
 const POR_PAGINA = 50;
 
-/** Tabela do relatório: ordena clicando no cabeçalho (o servidor ordena tudo), totais no rodapé. */
+/** Tabela do relatório: ordena clicando no cabeçalho (o servidor ordena todas as linhas antes desta paginação; por isso
+ * `data-ordem-servidor`, que tira a tabela da ordenação de `lib/ordenar-tabelas.ts`), totais no rodapé. */
 export function TabelaRelatorio({
   r,
   ordenar,
@@ -41,7 +42,7 @@ export function TabelaRelatorio({
   return (
     <div>
       <div className="max-h-[640px] overflow-auto">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm" data-ordem-servidor>
           <thead className="sticky top-0 z-10 border-b bg-muted text-left text-xs text-muted-foreground">
             <tr>
               {r.colunas.map((c) => {

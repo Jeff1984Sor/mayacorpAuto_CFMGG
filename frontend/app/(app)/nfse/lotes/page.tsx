@@ -17,6 +17,7 @@ import { usePaginado } from "@/hooks/use-paginado";
 import { useAuth } from "@/lib/auth";
 import { dataHora, moeda, numero } from "@/lib/format";
 import type { LoteOut } from "@/lib/types";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 
 const STATUS = [
   ["", "Todos os status"],
@@ -100,17 +101,17 @@ export default function LotesPage() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table data-ordem-servidor className="w-full text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Lote</th>
-                  <th className="px-4 py-2.5 font-medium">Arquivo</th>
-                  <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Emissora</th>
-                  <th className="hidden px-4 py-2.5 font-medium md:table-cell">Usuário</th>
-                  <th className="px-4 py-2.5 font-medium">Data</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Qtd.</th>
-                  <th className="hidden px-4 py-2.5 text-right font-medium sm:table-cell">Valor</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <ThOrdem campo="numero" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Lote</ThOrdem>
+                  <ThOrdem campo="arquivo_origem" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Arquivo</ThOrdem>
+                  <ThOrdem campo="emissora_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-4 py-2.5 font-medium lg:table-cell">Emissora</ThOrdem>
+                  <ThOrdem campo="usuario_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-4 py-2.5 font-medium md:table-cell">Usuário</ThOrdem>
+                  <ThOrdem campo="criado_em" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Data</ThOrdem>
+                  <ThOrdem campo="qtd" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 text-right font-medium">Qtd.</ThOrdem>
+                  <ThOrdem campo="valor_total" ordem={lista.ordem} onOrdem={lista.ordenar} className="hidden px-4 py-2.5 text-right font-medium sm:table-cell">Valor</ThOrdem>
+                  <ThOrdem campo="status" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-4 py-2.5 font-medium">Status</ThOrdem>
                 </tr>
               </thead>
               <tbody className="divide-y">

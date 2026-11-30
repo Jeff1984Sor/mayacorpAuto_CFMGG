@@ -7,6 +7,7 @@
  *   Vazio e "—" ficam sempre no fim.
  * - Move as linhas que o React já desenhou. Linha de detalhe (uma célula só, ocupando várias colunas, logo abaixo de
  *   outra) anda junto com a de cima. Quando a tela redesenha (dados novos), a ordem escolhida é reaplicada.
+ * - Linha com `data-fixa` não anda (ex.: "Saldo anterior" no topo do extrato).
  * - Fica de fora: tabela ou coluna com `data-sem-ordem`, tabela paginada no servidor (`data-ordem-servidor`: ela tem
  *   a própria ordenação, `components/mayacorp/ordem.tsx`), título vazio, com caixa de seleção ou ocupando 2+ colunas.
  */
@@ -69,20 +70,23 @@ function ordenavel(th: HTMLTableCellElement): HTMLTableElement | null {
   return tabela;
 }
 
-/** Grupos de linhas: a linha e as de detalhe que vêm logo abaixo dela. */
-function grupos(tbody: HTMLTableSectionElement): HTMLTableRowElement[][] {
+/** Linhas que não andam (ficam no topo): `data-fixa` (ex.: "Saldo anterior") e faixa de uma célula só no começo
+ * (ex.: "selecionar todos"). As demais viram grupos: a linha e as de detalhe que vêm logo abaixo dela. */
+function grupos(tbody: HTMLTableSectionElement): { fixas: HTMLTableRowElement[]; g: HTMLTableRowElement[][] } {
+  const fixas: HTMLTableRowElement[] = [];
   const g: HTMLTableRowElement[][] = [];
   for (const tr of Array.from(tbody.rows)) {
-    const detalhe = tr.cells.length === 1 && (tr.cells[0].colSpan || 1) > 1;
-    if (detalhe && g.length) g[g.length - 1].push(tr);
+    const faixa = tr.cells.length === 1 && (tr.cells[0].colSpan || 1) > 1;
+    if (tr.hasAttribute("data-fixa") || (faixa && !g.length)) fixas.push(tr);
+    else if (faixa) g[g.length - 1].push(tr);
     else g.push([tr]);
   }
-  return g;
+  return { fixas, g };
 }
 
 function aplicar(tabela: HTMLTableElement, e: Estado) {
   for (const tbody of Array.from(tabela.tBodies)) {
-    const gs = grupos(tbody);
+    const { fixas, g: gs } = grupos(tbody);
     if (gs.length < 2) continue;
     const ordenados = gs
       .map((g, i) => ({ g, i, v: valor(celula(g[0], e.col)) }))
@@ -91,8 +95,8 @@ function aplicar(tabela: HTMLTableElement, e: Estado) {
         if (a.v === null || b.v === null) return a.v === b.v ? a.i - b.i : a.v === null ? 1 : -1;
         return (e.dir === "asc" ? comparar(a.v, b.v) : comparar(b.v, a.v)) || a.i - b.i;
       });
-    const atual = gs.flat();
-    const novo = ordenados.flatMap((x) => x.g);
+    const atual = Array.from(tbody.rows);
+    const novo = [...fixas, ...ordenados.flatMap((x) => x.g)];
     if (novo.every((tr, i) => tr === atual[i])) continue;
     for (const tr of novo) tbody.appendChild(tr);
   }

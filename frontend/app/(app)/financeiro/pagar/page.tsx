@@ -36,6 +36,7 @@ import { Stat } from "@/components/financeiro/ui";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { Pagination, SearchInput, Segmented, TableCard, TableSkeleton } from "@/components/mayacorp/data-table";
 import { EmptyState } from "@/components/mayacorp/empty-state";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -116,6 +117,7 @@ function Lancamentos() {
     de: temParams ? (sp.get("de") ?? "") : mes.de,
     ate: temParams ? (sp.get("ate") ?? "") : mes.ate,
     pagina: Number(sp.get("pagina") ?? 1),
+    ordem: sp.get("ordem") ?? "",
   };
   const setFiltros = (mud: Partial<typeof filtros>) => {
     const n = { ...filtros, pagina: 1, ...mud };
@@ -127,6 +129,8 @@ function Lancamentos() {
     if (!u.toString()) u.set("de", ""); // mantém "todo o período" ao limpar as datas
     router.replace(`${pathname}?${u.toString()}`, { scroll: false });
   };
+  // ordem no servidor (os KPIs somam o filtro inteiro; a ordem só decide o que cai em cada página)
+  const ordenar = (campo: string) => setFiltros({ ordem: filtros.ordem === campo ? `-${campo}` : campo });
   const [busca, setBusca] = useState(filtros.q);
   const buscaDeb = useDebounce(busca, 350);
   const ultimaBusca = useRef(filtros.q);
@@ -147,6 +151,7 @@ function Lancamentos() {
     ate: filtros.ate || undefined,
     pagina: filtros.pagina,
     por_pagina: POR_PAGINA,
+    ordem: filtros.ordem || undefined,
   };
   const q = useQuery({
     queryKey: ["fin", "contas-pagar", params],
@@ -297,18 +302,18 @@ function Lancamentos() {
           />
         ) : (
           <div className={cn("overflow-x-auto transition-opacity", q.isFetching && "opacity-70")}>
-            <table className="w-full min-w-[980px] text-sm">
+            <table data-ordem-servidor className="w-full min-w-[980px] text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="w-10 px-4 py-2.5">
                     <Checkbox checked={todos} indeterminate={!todos && sel.size > 0} onCheckedChange={(v) => itens.forEach((c) => marcar(c.id, !!v))} aria-label="Selecionar página" />
                   </th>
-                  <th className="px-2 py-2.5 font-medium">Vencimento</th>
-                  <th className="px-3 py-2.5 font-medium">Favorecido</th>
-                  <th className="px-3 py-2.5 font-medium">Categoria</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Valor</th>
-                  <th className="px-3 py-2.5 font-medium">Situação</th>
-                  <th className="px-3 py-2.5 font-medium">Pagamento</th>
+                  <ThOrdem campo="data_vencimento" ordem={filtros.ordem} onOrdem={ordenar} className="px-2 py-2.5 font-medium">Vencimento</ThOrdem>
+                  <ThOrdem campo="favorecido_nome" ordem={filtros.ordem} onOrdem={ordenar} className="px-3 py-2.5 font-medium">Favorecido</ThOrdem>
+                  <ThOrdem campo="categoria_nome" ordem={filtros.ordem} onOrdem={ordenar} className="px-3 py-2.5 font-medium">Categoria</ThOrdem>
+                  <ThOrdem campo="valor" ordem={filtros.ordem} onOrdem={ordenar} className="px-3 py-2.5 text-right font-medium">Valor</ThOrdem>
+                  <ThOrdem campo="status" ordem={filtros.ordem} onOrdem={ordenar} className="px-3 py-2.5 font-medium">Situação</ThOrdem>
+                  <ThOrdem campo="data_pagamento" ordem={filtros.ordem} onOrdem={ordenar} className="px-3 py-2.5 font-medium">Pagamento</ThOrdem>
                   <th className="w-28 px-3 py-2.5" />
                 </tr>
               </thead>

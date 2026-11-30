@@ -34,6 +34,7 @@ import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { linhaClicavel, Pagination, SearchInput, Segmented, TableCard, TableSkeleton, Toolbar } from "@/components/mayacorp/data-table";
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { NativeSelect } from "@/components/mayacorp/form";
+import { ThOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { Pill } from "@/components/mayacorp/status-badge";
 import { Button } from "@/components/ui/button";
@@ -235,7 +236,7 @@ export default function BoletosPage() {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-sm">
+              <table data-ordem-servidor className="w-full min-w-[980px] text-sm">
                 <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="w-10 px-4 py-2.5">
@@ -245,11 +246,11 @@ export default function BoletosPage() {
                         aria-label="Selecionar todos"
                       />
                     </th>
-                    <th className="px-3 py-2.5 font-medium">Boleto</th>
-                    <th className="px-3 py-2.5 font-medium">Pagador</th>
-                    <th className="px-3 py-2.5 font-medium">Vencimento</th>
-                    <th className="px-3 py-2.5 text-right font-medium">Valor</th>
-                    <th className="px-3 py-2.5 font-medium">Situação</th>
+                    <ThOrdem campo="seu_numero" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Boleto</ThOrdem>
+                    <ThOrdem campo="pagador_nome" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Pagador</ThOrdem>
+                    <ThOrdem campo="data_vencimento" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Vencimento</ThOrdem>
+                    <ThOrdem campo="valor" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 text-right font-medium">Valor</ThOrdem>
+                    <ThOrdem campo="status" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Situação</ThOrdem>
                     <th className="w-12 px-3 py-2.5" />
                   </tr>
                 </thead>

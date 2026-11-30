@@ -7,6 +7,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 
+from app.core import ordem as ordem_
 from app.core.certificados import CertificadoInvalido
 from app.core.db import agora
 from app.core.deps import Ctx
@@ -437,7 +438,7 @@ def _varredura(ctx, vid: int) -> Varredura:
 
 @router.get("/varreduras/{vid}")
 def ler_varredura(vid: int, ctx: Ctx, tribunal: str | None = None, status: str | None = None, q: str | None = None,
-                  so_clientes: bool = False, pagina: int = 1, por_pagina: int = Query(100, le=500)):
+                  so_clientes: bool = False, pagina: int = 1, por_pagina: int = Query(100, le=500), ordem: str | None = None):
     v = _varredura(ctx, vid)
     sel = select(Encontrado).where(Encontrado.varredura_id == v.id)
     if tribunal:
@@ -451,8 +452,15 @@ def ler_varredura(vid: int, ctx: Ctx, tribunal: str | None = None, status: str |
         sel = sel.where(or_(Encontrado.partes_resumo.ilike(termo), Encontrado.numero_cnj.like(f"%{cnj.so_digitos(q) or '#'}%"),
                             Encontrado.classe_resumo.ilike(termo)))
     total = ctx.db.scalar(select(func.count()).select_from(sel.subquery())) or 0
-    itens = ctx.db.scalars(sel.order_by(Encontrado.ultima_movimentacao_em.desc().nullslast(), Encontrado.id)
-                           .offset((pagina - 1) * por_pagina).limit(por_pagina))
+    colunas = {
+        "processo": Encontrado.numero_cnj, "tribunal": Encontrado.tribunal_sigla, "partes": ordem_.texto(Encontrado.partes_resumo),
+        "classe": ordem_.texto(Encontrado.classe_resumo), "ultima_comunicacao": Encontrado.ultima_movimentacao_em,
+        "comunicacoes": Encontrado.comunicacoes, "situacao": Encontrado.status_importacao,
+        "cliente": select(ordem_.texto(Tomador.nome)).where(Tomador.id == Encontrado.possivel_cliente_id)
+        .correlate(Encontrado).scalar_subquery(),
+    }
+    sel = ordem_.ordenar(sel, ordem, colunas, [Encontrado.ultima_movimentacao_em.desc().nullslast(), Encontrado.id])
+    itens = ctx.db.scalars(sel.offset((pagina - 1) * por_pagina).limit(por_pagina))
     return {**varredura_out(ctx, v), "encontrados": [encontrado_out(ctx, e) for e in itens], "total_filtrado": total, "pagina": pagina}
 
 
@@ -510,7 +518,7 @@ def importar_encontrados(vid: int, dados: ImportarIn, ctx: Ctx):
 @router.get("/processos")
 def processos(ctx: Ctx, q: str | None = None, tribunal: str | None = None, situacao: str | None = None, cliente_id: int | None = None,
               responsavel_id: int | None = None, com_intimacao: bool = False, sem_caso: bool = False, pagina: int = 1,
-              por_pagina: int = Query(50, le=200)):
+              por_pagina: int = Query(50, le=200), ordem: str | None = None):
     sel = select(Processo).where(Processo.tenant_id == ctx.tenant_id)
     if not ctx.pode("trib_processos.ver_sigilosos"):
         sel = sel.where(or_(Processo.nivel_sigilo == 0, Processo.responsavel_interno_id == ctx.usuario.id,
@@ -538,8 +546,28 @@ def processos(ctx: Ctx, q: str | None = None, tribunal: str | None = None, situa
     if sem_caso:
         sel = sel.where(Processo.caso_id.is_(None))
     total = ctx.db.scalar(select(func.count()).select_from(sel.subquery())) or 0
-    itens = ctx.db.scalars(sel.order_by(Processo.id.desc()).offset((pagina - 1) * por_pagina).limit(por_pagina))
+    itens = ctx.db.scalars(ordem_.ordenar(sel, ordem, _colunas_processo(), [Processo.id.desc()])
+                           .offset((pagina - 1) * por_pagina).limit(por_pagina))
     return {"itens": [processo_resumo(ctx, p) for p in itens], "total": total, "pagina": pagina}
+
+
+def _colunas_processo() -> dict:
+    """Colunas da lista de processos que o clique no título ordena (as calculadas viram subconsulta)."""
+    def sub(expr, *where):
+        return select(expr).where(*where).correlate(Processo).scalar_subquery()
+
+    # "Partes" mostra primeiro o polo ativo (o primeiro nome dele); sem polo ativo, o passivo
+    partes = (select(ordem_.texto(Pessoa.nome)).join(Parte, Parte.pessoa_id == Pessoa.id)
+              .where(Parte.processo_id == Processo.id, Parte.polo.in_(("ativo", "passivo")))
+              .order_by(Parte.polo, Parte.ordem, Parte.id).limit(1).correlate(Processo).scalar_subquery())
+    return {
+        "processo": Processo.numero_cnj, "partes": partes, "classe": ordem_.texto(Processo.classe_nome),
+        "orgao": ordem_.texto(Processo.orgao_julgador), "situacao": Processo.situacao,
+        "cliente": sub(func.min(ordem_.texto(Tomador.nome)), Vinculo.processo_id == Processo.id, Tomador.id == Vinculo.cliente_id,
+                       Vinculo.status.in_(("automatico", "confirmado", "sugerido"))),
+        "responsavel": sub(ordem_.texto(Usuario.nome), Usuario.id == Processo.responsavel_interno_id),
+        "ultima_movimentacao": sub(func.max(Movimentacao.data_hora), Movimentacao.processo_id == Processo.id),
+    }
 
 
 @router.post("/processos/importar", status_code=201)

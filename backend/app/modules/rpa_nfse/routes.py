@@ -745,7 +745,7 @@ def descartar(lid: int, ctx: Operador):
 def listar_lotes(
     ctx: Ctx, q: str | None = None, status: StatusLote | None = None, emissora_id: int | None = None,
     de: date | None = None, ate: date | None = None,
-    pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200),
+    pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200), ordem: str | None = None,
 ):
     f = [Lote.tenant_id == ctx.tenant_id, Lote.status != StatusLote.descartado]
     if q:
@@ -759,7 +759,17 @@ def listar_lotes(
     if ate:
         f.append(Lote.criado_em <= datetime.combine(ate, time.max))
     total = ctx.db.scalar(select(func.count()).select_from(Lote).where(*f)) or 0
-    itens = ctx.db.scalars(select(Lote).where(*f).order_by(Lote.id.desc()).offset((pagina - 1) * por_pagina).limit(por_pagina))
+    from app.core.models import Usuario
+
+    colunas = {
+        "numero": Lote.numero, "arquivo_origem": ordem_.texto(Lote.arquivo_origem), "criado_em": Lote.criado_em,
+        "qtd": Lote.qtd, "valor_total": Lote.valor_total, "status": Lote.status,
+        "emissora_nome": select(ordem_.texto(func.coalesce(func.nullif(Emissora.nome_fantasia, ""), Emissora.razao_social)))
+        .where(Emissora.id == Lote.emissora_id).correlate(Lote).scalar_subquery(),
+        "usuario_nome": select(ordem_.texto(Usuario.nome)).where(Usuario.id == Lote.usuario_id).correlate(Lote).scalar_subquery(),
+    }
+    stmt = ordem_.ordenar(select(Lote).where(*f), ordem, colunas, [Lote.id.desc()])
+    itens = ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina))
     return Pagina[LoteOut](itens=[_lote_out(lt) for lt in itens], total=total, pagina=pagina, por_pagina=por_pagina)
 
 
@@ -932,11 +942,17 @@ def listar_notas(
     lote_id: int | None = None, de: date | None = None, ate: date | None = None,
     valor_min: Decimal | None = None, valor_max: Decimal | None = None,
     pagamento: str | None = Query(None, pattern="^(paga|aberta)$"),
-    pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200),
+    pagina: int = Query(1, ge=1), por_pagina: int = Query(25, ge=1, le=200), ordem: str | None = None,
 ):
     f = _filtro_notas(ctx, q, status, emissora_id, lote_id, de, ate, valor_min, valor_max, pagamento)
     total = ctx.db.scalar(select(func.count()).select_from(_q_notas().where(*f).subquery())) or 0
-    itens = ctx.db.scalars(_q_notas().where(*f).order_by(Nfse.numero.desc()).offset((pagina - 1) * por_pagina).limit(por_pagina))
+    colunas = {
+        "numero": Nfse.numero, "data_emissao": Nfse.data_emissao, "valor": Nfse.valor, "iss": Nfse.iss,
+        "status": Nfse.status, "tomador_nome": ordem_.texto(Tomador.nome),
+        "cod_verificacao": func.coalesce(Nfse.chave_acesso, Nfse.cod_verificacao),
+    }
+    stmt = ordem_.ordenar(_q_notas().where(*f), ordem, colunas, [Nfse.numero.desc(), Nfse.id.desc()])
+    itens = ctx.db.scalars(stmt.offset((pagina - 1) * por_pagina).limit(por_pagina))
     return Pagina[NfseOut](itens=[_nfse_out(n) for n in itens], total=total, pagina=pagina, por_pagina=por_pagina)
 
 

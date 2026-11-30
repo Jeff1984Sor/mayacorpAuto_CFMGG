@@ -13,6 +13,7 @@ import { linhaClicavel, Pagination, SearchInput, TableCard, TableSkeleton } from
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
+import { ThOrdem, useOrdem } from "@/components/mayacorp/ordem";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { SemAcesso } from "@/components/mayacorp/sem-acesso";
 import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
@@ -124,6 +125,7 @@ function ProcessosTela() {
   const [semCaso, setSemCaso] = useState(sp.get("sem_caso") === "1");
   const [pagina, setPagina] = useState(1);
   const [importar, setImportar] = useState(false);
+  const { ordem, alternar } = useOrdem("", () => setPagina(1));
   const cat = useTribunaisCatalogo();
   const profs = useProfissionais();
 
@@ -136,6 +138,7 @@ function ProcessosTela() {
     com_intimacao: comIntimacao,
     sem_caso: semCaso,
     pagina,
+    ordem,
   });
   const itens = lista.data?.itens ?? [];
   const filtrando = !!(q || tribunal || situacao || cliente.length || resp || comIntimacao || semCaso);
@@ -247,15 +250,27 @@ function ProcessosTela() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-240 text-sm">
+            <table className="w-full min-w-240 text-sm" data-ordem-servidor>
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Processo</th>
-                  <th className="px-3 py-2.5 font-medium">Partes</th>
-                  <th className="px-3 py-2.5 font-medium">Classe e órgão</th>
-                  <th className="px-3 py-2.5 font-medium">Cliente e caso</th>
-                  <th className="px-3 py-2.5 font-medium">Responsável</th>
-                  <th className="px-3 py-2.5 font-medium">Última movimentação</th>
+                  <ThOrdem campo="processo" ordem={ordem} onOrdem={alternar} className="px-4 py-2.5 font-medium">
+                    Processo
+                  </ThOrdem>
+                  <ThOrdem campo="partes" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Partes
+                  </ThOrdem>
+                  <ThOrdem campo="classe" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Classe e órgão
+                  </ThOrdem>
+                  <ThOrdem campo="cliente" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Cliente e caso
+                  </ThOrdem>
+                  <ThOrdem campo="responsavel" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Responsável
+                  </ThOrdem>
+                  <ThOrdem campo="ultima_movimentacao" ordem={ordem} onOrdem={alternar} className="px-3 py-2.5 font-medium">
+                    Última movimentação
+                  </ThOrdem>
                 </tr>
               </thead>
               <tbody className="divide-y">
