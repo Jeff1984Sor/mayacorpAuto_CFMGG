@@ -13,7 +13,7 @@ def test_baixa_em_lote_lanca_um_credito_por_fatura(cliente):  # noqa: F811
     h = _login(cliente)
     conta = cliente.post(f"{F}/contas", headers=h, json={"nome": "Recebimentos lote", "banco": "Itaú", "tipo": "corrente",
                                                         "saldo_inicial": "0"}).json()
-    lote = _emitir(cliente, h, [9701, 9702, 9703], "300.00")
+    lote = _emitir(cliente, h, [9901, 9902, 9903], "300.00")
     fats = cliente.get("/api/nfse/faturas", headers=h, params={"lote_id": lote["id"]}).json()["itens"]
     a, b, c = (f["id"] for f in fats)
     hoje = date.today().isoformat()
@@ -35,3 +35,6 @@ def test_baixa_em_lote_lanca_um_credito_por_fatura(cliente):  # noqa: F811
     # sem permissão de dar baixa: recusado no servidor
     vis = _login(cliente, "visualizador@cfme.com.br")
     assert cliente.post("/api/nfse/faturas/baixa-lote", headers=vis, json={"data": hoje, "itens": [{"id": a}]}).status_code == 403
+
+    # isola dos outros testes (previsão de caixa soma as contas ativas): a conta deste teste sai de cena
+    assert "desativada" in cliente.delete(f"{F}/contas/{conta['id']}", headers=h).json()["mensagem"]
