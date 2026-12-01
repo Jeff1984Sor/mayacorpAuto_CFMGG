@@ -264,10 +264,33 @@ class PagarIn(BaseModel):
     desconto: Decimal = Field(default=Decimal(0), ge=0)
 
 
-class PagarLoteIn(BaseModel):
-    ids: list[int] = Field(min_length=1)
-    data: date | None = None  # vazio = no vencimento de cada uma
+class PagarItemIn(BaseModel):
+    """Uma conta da baixa em lote, com o que a pessoa ajustou no popup (vazio = o padrão do lote / da conta)."""
+    id: int
+    data: date | None = None
     conta_bancaria_id: int | None = None
+    juros: Decimal = Field(default=Decimal(0), ge=0)
+    desconto: Decimal = Field(default=Decimal(0), ge=0)
+
+
+class PagarLoteIn(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+    data: date | None = None  # vazio = no vencimento de cada uma
+    conta_bancaria_id: int | None = None  # vazio = a conta bancária indicada em cada lançamento
+    itens: list[PagarItemIn] = Field(default_factory=list)  # com ajuste por conta (o popup); vale no lugar de `ids`
+
+
+class PagarLoteFalha(BaseModel):
+    id: int
+    descricao: str
+    motivo: str
+
+
+class PagarLoteOut(BaseModel):
+    mensagem: str
+    pagas: list[int] = []
+    sem_conta_bancaria: list[int] = []  # pagas, mas sem conta para lançar o débito no extrato
+    falhas: list[PagarLoteFalha] = []
 
 
 class ExcluirContaIn(BaseModel):

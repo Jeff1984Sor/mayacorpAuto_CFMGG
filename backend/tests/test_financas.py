@@ -264,3 +264,43 @@ def test_dre_mostra_transferencias_e_lucro_real(cliente):  # noqa: F811
     assert emissora["regime"] == "real"  # o regime mora no cadastro da empresa
     cfg["regime"] = "presumido"
     cliente.put(f"{F}/impostos/{p['emissora_id']}/config", headers=h, json=cfg)
+
+
+def test_pagar_varias_no_mesmo_dia_cada_uma_na_sua_conta(cliente):  # noqa: F811
+    """Popup "Pagar selecionadas": todas no mesmo dia, cada uma na conta bancária indicada no lançamento, com ajuste
+    (juros/data/conta) em uma; a que falha não impede as outras."""
+    h = _login(cliente)
+    itau, bb = _conta(cliente, h, "Lote Itaú", saldo="5000.00"), _conta(cliente, h, "Lote BB", saldo="5000.00")
+    cat = next(x for x in cliente.get(f"{F}/categorias", headers=h).json() if x["tipo"] == "despesa")
+    hoje = date.today()
+
+    def nova(desc, valor, banco):
+        r = cliente.post(f"{F}/contas-pagar", headers=h, json={
+            "descricao": desc, "favorecido": desc, "data_vencimento": (hoje + timedelta(days=5)).isoformat(),
+            "conta_bancaria_id": banco, "rateio": [{"categoria_id": cat["id"], "valor": valor}]})
+        assert r.status_code == 201, r.text
+        return r.json()[0]
+
+    a, b, c = nova("Lote A", "100.00", itau["id"]), nova("Lote B", "200.00", bb["id"]), nova("Lote C", "50.00", itau["id"])
+    r = cliente.post(f"{F}/contas-pagar/pagar-lote", headers=h, json={"data": hoje.isoformat(), "itens": [
+        {"id": a["id"]},
+        {"id": b["id"], "juros": "5.00"},
+        {"id": c["id"], "desconto": "80.00"},  # desconto maior que o valor: falha só esta
+    ]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["pagas"] == [a["id"], b["id"]] and [f["id"] for f in out["falhas"]] == [c["id"]]
+    assert "desconto" in out["falhas"][0]["motivo"].lower()
+    lido = {x["id"]: x for x in (cliente.get(f"{F}/contas-pagar/{i}", headers=h).json() for i in (a["id"], b["id"], c["id"]))}
+    assert lido[a["id"]]["data_pagamento"] == hoje.isoformat() and lido[a["id"]]["conta_bancaria_id"] == itau["id"]
+    assert lido[b["id"]]["valor_pago"] == "205.00" and lido[b["id"]]["conta_bancaria_id"] == bb["id"]
+    assert lido[c["id"]]["data_pagamento"] is None
+    saldos = {x["id"]: x["saldo_atual"] for x in cliente.get(f"{F}/contas", headers=h).json()}
+    assert saldos[itau["id"]] == "4900.00" and saldos[bb["id"]] == "4795.00"
+    # pagar de novo a que já foi: vira falha, não erro
+    r = cliente.post(f"{F}/contas-pagar/pagar-lote", headers=h, json={"itens": [{"id": a["id"]}]}).json()
+    assert r["pagas"] == [] and r["falhas"][0]["motivo"] == "Esta conta já está paga."
+    # forma antiga (só ids) continua valendo, trocando a conta por outra data e conta escolhida
+    r = cliente.post(f"{F}/contas-pagar/pagar-lote", headers=h, json={"ids": [c["id"]], "conta_bancaria_id": bb["id"]}).json()
+    assert r["pagas"] == [c["id"]]
+    assert cliente.get(f"{F}/contas-pagar/{c['id']}", headers=h).json()["conta_bancaria_id"] == bb["id"]

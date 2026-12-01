@@ -31,7 +31,8 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { CategoriaSubSelect, mesAtual } from "@/components/financeiro/comum";
-import { ImportarContasDialog, PagarDialog, PagarLoteDialog } from "@/components/financeiro/pagar/dialogos";
+import { ImportarContasDialog, PagarDialog } from "@/components/financeiro/pagar/dialogos";
+import { PagarLoteDialog } from "@/components/financeiro/pagar/pagar-lote";
 import { Stat } from "@/components/financeiro/ui";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { Pagination, SearchInput, Segmented, TableCard, TableSkeleton } from "@/components/mayacorp/data-table";

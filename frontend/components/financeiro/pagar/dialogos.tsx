@@ -101,53 +101,6 @@ export function PagarDialog({ conta, onClose }: { conta: ContaPagarOut | null; o
 }
 
 /** Pagar várias de uma vez (no vencimento de cada uma ou numa data só). */
-export function PagarLoteDialog({ contas, onClose, onPago }: { contas: ContaPagarOut[]; onClose: () => void; onPago: () => void }) {
-  const qc = useQueryClient();
-  const [f, setF] = useState({ data: "", banco: null as number | null });
-  const pagar = useMutation({
-    mutationFn: () => api.post<{ mensagem: string }>("/financeiro/contas-pagar/pagar-lote", { ids: contas.map((c) => c.id), data: f.data || null, conta_bancaria_id: f.banco }),
-    onSuccess: (r) => {
-      toast.success(r.mensagem);
-      qc.invalidateQueries({ queryKey: ["fin"] });
-      onPago();
-      onClose();
-    },
-  });
-  const total = contas.reduce((a, c) => a + toNum(c.valor), 0);
-  return (
-    <FormDialog
-      open={contas.length > 0}
-      onOpenChange={(o) => !o && onClose()}
-      titulo={`Pagar ${contas.length} conta(s)`}
-      descricao={`Total ${moeda(total)}. Sem juros nem desconto: para isso, pague uma a uma.`}
-      rotuloSalvar="Pagar todas"
-      salvando={pagar.isPending}
-      onSubmit={(e) => {
-        e.preventDefault();
-        pagar.mutate();
-      }}
-    >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Data do pagamento" htmlFor="pgl-data" dica="Vazio = no vencimento de cada conta.">
-          <Input id="pgl-data" type="date" value={f.data} onChange={(e) => setF({ ...f, data: e.target.value })} />
-        </Field>
-        <Field label="Conta bancária" htmlFor="pgl-banco" dica="Vazio = a preferida de cada conta.">
-          <ContaSelect id="pgl-banco" value={f.banco} onChange={(v) => setF({ ...f, banco: v })} vazio="A preferida de cada conta" />
-        </Field>
-        <ul className="max-h-48 divide-y overflow-y-auto rounded-xl border text-sm sm:col-span-2">
-          {contas.map((c) => (
-            <li key={c.id} className="flex items-center gap-2 px-3 py-1.5">
-              <span className="font-mono text-xs text-muted-foreground">{data(c.data_vencimento)}</span>
-              <span className="min-w-0 flex-1 truncate">{c.favorecido_nome || c.descricao}</span>
-              <span className="font-mono tabular-nums">{moeda(c.valor)}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </FormDialog>
-  );
-}
-
 interface ResultadoImportacao {
   importadas: number;
   erros: string[];

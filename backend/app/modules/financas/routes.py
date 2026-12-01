@@ -48,7 +48,10 @@ from app.modules.financas.schemas import (
     LancamentoIn,
     LancamentoOut,
     PagarIn,
+    PagarItemIn,
+    PagarLoteFalha,
     PagarLoteIn,
+    PagarLoteOut,
     RateioOut,
     ReceitaInformadaIn,
     SimularImpostoIn,
@@ -800,22 +803,45 @@ def exportar_contas_pagar(ctx: Ctx, q: str | None = None, categoria_id: int | No
     return _xlsx(arq, f"contas_a_pagar_{date.today():%Y%m%d}.xlsx")
 
 
-@router.post("/contas-pagar/pagar-lote", response_model=Mensagem)
+@router.post("/contas-pagar/pagar-lote", response_model=PagarLoteOut)
 def pagar_lote(dados: PagarLoteIn, ctx: Operador):
-    banco = _get(ctx, ContaBancaria, dados.conta_bancaria_id, "Conta bancária") if dados.conta_bancaria_id else None
-    n = 0
-    for cid in dados.ids:
-        c = _get(ctx, ContaPagar, cid, "Conta")
-        if c.data_pagamento:
-            continue
+    """Baixa de várias contas de uma vez, uma a uma: cada conta com a sua data, conta bancária, juros e desconto
+    (o que vier vazio usa o padrão do lote; sem conta no lote, a conta bancária indicada no lançamento). Uma conta
+    que falhar (já paga, desconto maior que o valor...) não impede as outras: volta em `falhas` com o motivo."""
+    itens = dados.itens or [PagarItemIn(id=i) for i in dados.ids]
+    if not itens:
+        raise HTTPException(400, "Escolha ao menos uma conta.")
+    bancos: dict[int, ContaBancaria] = {}
+
+    def banco(bid: int | None) -> ContaBancaria | None:
+        if not bid:
+            return None
+        if bid not in bancos:
+            bancos[bid] = _get(ctx, ContaBancaria, bid, "Conta bancária")
+        return bancos[bid]
+
+    r = PagarLoteOut(mensagem="")
+    for it in itens:
+        c = _get(ctx, ContaPagar, it.id, "Conta")
+        quando = it.data or dados.data or c.data_vencimento
         try:
-            service.pagar(ctx.db, c, ctx.usuario, data=dados.data or c.data_vencimento, conta_bancaria=banco)
+            with ctx.db.begin_nested():
+                if c.data_pagamento:
+                    raise service.RegraFinanceiro("Esta conta já está paga.")
+                lc = service.pagar(ctx.db, c, ctx.usuario, data=quando,
+                                   conta_bancaria=banco(it.conta_bancaria_id or dados.conta_bancaria_id),
+                                   juros=it.juros, desconto=it.desconto)
         except service.RegraFinanceiro as e:
-            _falha(ctx, e)
-        n += 1
-    ctx.auditar("financeiro.conta_pagar.pagar_lote", "fin_conta_pagar", descricao=f"{n} contas pagas")
+            r.falhas.append(PagarLoteFalha(id=c.id, descricao=c.descricao, motivo=str(e)))
+            continue
+        r.pagas.append(c.id)
+        if lc is None:
+            r.sem_conta_bancaria.append(c.id)
+        ctx.auditar("financeiro.conta_pagar.pagar", "fin_conta_pagar", c.id,
+                    descricao=f"{c.descricao} paga em {quando:%d/%m/%Y} (baixa em lote)" + ("" if lc else " (sem conta bancária)"))
     ctx.db.commit()
-    return Mensagem(mensagem=f"{n} conta(s) paga(s).")
+    r.mensagem = f"{len(r.pagas)} conta(s) paga(s)." + (f" {len(r.falhas)} não foram pagas." if r.falhas else "")
+    return r
 
 
 @router.get("/contas-pagar/{cid}", response_model=ContaPagarOut)
