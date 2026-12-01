@@ -16,6 +16,7 @@ import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
 import { GerarBoletosBotao } from "@/components/boletos/gerar-lote";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
 import { AcoesNfse } from "@/components/faturamento/acoes-nfse";
+import { BaixaRecebimentosLote, type FaturaParaBaixa } from "@/components/faturamento/baixa-lote";
 import { type ClienteEscolhido, ClientesMulti } from "@/components/faturamento/clientes-multi";
 import { FiltroDocumento, type TipoDocumento } from "@/components/faturamento/filtro-documento";
 import { useZipFaturas } from "@/components/nfse/acoes-fatura";
@@ -59,6 +60,7 @@ export default function FaturasPage() {
       }),
   });
   const [sel, setSel] = useState<Set<number>>(new Set());
+  const [baixaLote, setBaixaLote] = useState<FaturaParaBaixa[]>([]);
   const [salvandoRede, setSalvandoRede] = useState(false);
   const [clienteSel, setClienteSel] = useState<ClienteEscolhido[]>([]);
   const situacao = (lista.filtros.situacao as SituacaoFatura | undefined) ?? null;
@@ -88,6 +90,10 @@ export default function FaturasPage() {
     lista.filtros.tomador_id
   );
   const emitiveis = lista.itens.filter((f) => sel.has(f.id) && f.pode_emitir_nfse).map((f) => f.id);
+  // abertas (ou vencidas) selecionadas nesta página: as que podem receber baixa
+  const abertasSel: FaturaParaBaixa[] = lista.itens
+    .filter((f) => sel.has(f.id) && (f.situacao === "aberta" || f.situacao === "vencida"))
+    .map((f) => ({ id: f.id, codigo: f.codigo, cliente: f.tomador_nome, vencimento: f.data_vencimento, valor: toNum(f.valor_liquido ?? f.total) }));
 
   return (
     <div>
@@ -313,6 +319,11 @@ export default function FaturasPage() {
                   {emitir.isPending ? <Loader2 className="animate-spin" /> : <ReceiptText />} Emitir NFS-e ({emitiveis.length})
                 </Button>
               )}
+              {pode("faturas.baixar") && abertasSel.length > 0 && (
+                <Button size="sm" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={() => setBaixaLote(abertasSel)}>
+                  <Wallet /> Dar baixa ({abertasSel.length})
+                </Button>
+              )}
               {pode("boletos.editar") && (
                 <GerarBoletosBotao faturaIds={[...sel]} onConcluido={() => setSel(new Set())} className="text-white hover:bg-white/10 hover:text-white" />
               )}
@@ -323,6 +334,7 @@ export default function FaturasPage() {
           </motion.div>
         )}
       </AnimatePresence>
+      <BaixaRecebimentosLote faturas={baixaLote} onClose={() => setBaixaLote([])} onFeito={() => setSel(new Set())} />
     </div>
   );
 }

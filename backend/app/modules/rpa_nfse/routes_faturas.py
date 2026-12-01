@@ -16,7 +16,7 @@ from app.core.schemas import Mensagem, Pagina
 from app.modules.rpa_nfse import fatura as faturas
 from app.modules.rpa_nfse import service
 from app.modules.rpa_nfse.models import Fatura, Nfse, StatusFatura, StatusNfse, TipoFatura, Tomador
-from app.modules.rpa_nfse.schemas import BaixaManualIn, FaturaOut, ZipIn
+from app.modules.rpa_nfse.schemas import BaixaLoteFalha, BaixaLoteIn, BaixaLoteOut, BaixaManualIn, FaturaOut, ZipIn
 
 router = APIRouter(prefix="/nfse", tags=["Faturas"])
 
@@ -331,6 +331,28 @@ def alterar(fid: int, dados: FaturaPatch, ctx: Operador):
                 depois={"vencimento": str(f.data_vencimento), "desconto": str(f.desconto), "juros": str(f.juros)})
     ctx.db.commit()
     return fatura_out(f)
+
+
+@router.post("/faturas/baixa-lote", response_model=BaixaLoteOut)
+def baixa_lote(dados: BaixaLoteIn, ctx: Operador):
+    """Baixa de várias faturas de uma vez, uma a uma (o mesmo caminho da baixa manual: NFS-e junto e um crédito na
+    conta bancária). Cada fatura pode ter a sua data, valor recebido e conta; a que falhar não impede as outras."""
+    r = BaixaLoteOut(mensagem="")
+    for it in dados.itens:
+        f = _fatura(ctx, it.id)
+        quando = it.data or dados.data
+        try:
+            with ctx.db.begin_nested():
+                faturas.dar_baixa(ctx.db, f, quando, valor=it.valor,
+                                  conta_bancaria_id=it.conta_bancaria_id or dados.conta_bancaria_id)
+        except faturas.BaixaInvalida as e:
+            r.falhas.append(BaixaLoteFalha(id=f.id, codigo=f.codigo, motivo=str(e)))
+            continue
+        r.pagas.append(f.id)
+        ctx.auditar("fatura.baixa", "fatura", f.id, descricao=f"{f.codigo} paga em {quando:%d/%m/%Y} (baixa em lote)")
+    ctx.db.commit()
+    r.mensagem = f"{len(r.pagas)} fatura(s) recebida(s)." + (f" {len(r.falhas)} não entraram." if r.falhas else "")
+    return r
 
 
 @router.post("/faturas/{fid}/baixa", response_model=FaturaOut)

@@ -585,6 +585,32 @@ class BaixaManualIn(BaseModel):
     conta_bancaria_id: int | None = None  # onde o dinheiro entrou (vazio = conta padrão de recebimento)
 
 
+class BaixaLoteItemIn(BaseModel):
+    """Uma fatura da baixa em lote, com o que a pessoa ajustou no popup (vazio = o padrão do lote)."""
+    id: int
+    data: date | None = None
+    valor: Decimal | None = Field(default=None, gt=0)  # vazio = o total da fatura
+    conta_bancaria_id: int | None = None
+
+
+class BaixaLoteIn(BaseModel):
+    data: date
+    conta_bancaria_id: int | None = None  # vazio = a conta de recebimento padrão (Configurações › Financeiro)
+    itens: list[BaixaLoteItemIn] = Field(min_length=1)
+
+
+class BaixaLoteFalha(BaseModel):
+    id: int
+    codigo: str
+    motivo: str
+
+
+class BaixaLoteOut(BaseModel):
+    mensagem: str
+    pagas: list[int] = []
+    falhas: list[BaixaLoteFalha] = []
+
+
 # ---------- Configurações › Prefeitura ----------
 class ConfigPrefeituraOut(Schema):
     modo: str

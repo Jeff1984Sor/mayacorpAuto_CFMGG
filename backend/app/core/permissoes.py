@@ -214,7 +214,7 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("POST", r"/faturamento/revisoes/\d+/aprovar$", "revisoes.aprovar"),
     ("*", r"/faturamento/revisoes", "revisoes.*e"),
     ("*", r"/faturamento/(areas|campos|tabelas|config|listas|envolvimento/|migracao-partes)", "cfg_faturamento.editar"),  # migração: + administrador na rota
-    ("*", r"/nfse/faturas/\d+/baixa$", "faturas.baixar"),
+    ("*", r"/nfse/faturas/(\d+/baixa|baixa-lote)$", "faturas.baixar"),
     ("POST", r"/nfse/faturas/zip$", "faturas.ver"),
     ("*", r"/nfse/faturas", "faturas.*e"),
     ("*", r"/financeiro/relatorio-faturamento", "relatorio_faturamento.ver"),

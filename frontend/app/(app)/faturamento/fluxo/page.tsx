@@ -12,7 +12,8 @@ import { useZipFaturas } from "@/components/nfse/acoes-fatura";
 import { ClientesMulti, type ClienteEscolhido } from "@/components/faturamento/clientes-multi";
 import { FiltroDocumento, type TipoDocumento } from "@/components/faturamento/filtro-documento";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
-import { AcoesFatura, BaixaEmLote } from "@/components/faturamento/acoes-fatura";
+import { AcoesFatura } from "@/components/faturamento/acoes-fatura";
+import { BaixaRecebimentosLote, type FaturaParaBaixa } from "@/components/faturamento/baixa-lote";
 import { IaBadge } from "@/components/faturamento/ia-score";
 import { AnimatedNumber } from "@/components/mayacorp/animated-number";
 import { Mono } from "@/components/mayacorp/brand";
@@ -28,7 +29,7 @@ import { api } from "@/lib/api";
 import { useUsaContrato } from "@/lib/contrato";
 import { useAuth } from "@/lib/auth";
 import type { ColunaFluxo, FluxoCard, FluxoOut } from "@/lib/faturamento";
-import { data, moeda, numero } from "@/lib/format";
+import { data, moeda, numero, toNum } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const iso = (d: Date) => d.toLocaleDateString("sv-SE");
@@ -108,7 +109,7 @@ export default function FluxoPage() {
   const podeMarcar = (l: Linha) => (l.status === "aguardando_nfse" && podeEmitirNfse) || (selecionaveis.includes(l) && podeBaixar);
   const marcaveis = selecionaveis.filter(podeMarcar);
   const todosSel = marcaveis.length > 0 && marcadas.length === marcaveis.length;
-  const [loteBaixa, setLoteBaixa] = useState(false);
+  const [loteBaixa, setLoteBaixa] = useState<FaturaParaBaixa[]>([]);
   const marcar = (id: number, v: boolean) =>
     setSel((s) => {
       const n = new Set(s);
@@ -200,7 +201,11 @@ export default function FluxoPage() {
                   </Button>
                 )}
                 {podeBaixar && (
-                  <Button size="sm" variant="outline" className="border-success/40 text-success-ink hover:bg-success/10" onClick={() => setLoteBaixa(true)}>
+                  <Button size="sm" variant="outline" className="border-success/40 text-success-ink hover:bg-success/10" onClick={() =>
+                      setLoteBaixa(
+                        marcadas.map((l) => ({ id: l.id, codigo: l.titulo, cliente: l.cliente, vencimento: l.vencimento ?? null, valor: toNum(l.valor_liquido ?? l.valor) })),
+                      )
+                    }>
                     <DollarSign /> Dar baixa em {marcadas.length}
                   </Button>
                 )}
@@ -345,13 +350,7 @@ export default function FluxoPage() {
         )}
       </TableCard>
 
-      <BaixaEmLote
-        faturas={loteBaixa ? marcadas : []}
-        onClose={(feito) => {
-          setLoteBaixa(false);
-          if (feito) setSel(new Set());
-        }}
-      />
+      <BaixaRecebimentosLote faturas={loteBaixa} onClose={() => setLoteBaixa([])} onFeito={() => setSel(new Set())} />
     </div>
   );
 }
