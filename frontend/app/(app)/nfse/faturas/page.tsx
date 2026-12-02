@@ -16,6 +16,7 @@ import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
 import { GerarBoletosBotao } from "@/components/boletos/gerar-lote";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
 import { AcoesNfse } from "@/components/faturamento/acoes-nfse";
+import { BotaoEmailFatura } from "@/components/email/enviar-nota";
 import { BaixaRecebimentosLote, type FaturaParaBaixa } from "@/components/faturamento/baixa-lote";
 import { type ClienteEscolhido, ClientesMulti } from "@/components/faturamento/clientes-multi";
 import { FiltroDocumento, type TipoDocumento } from "@/components/faturamento/filtro-documento";
@@ -50,6 +51,7 @@ export default function FaturasPage() {
   const emitir = useEmitirNfse();
   const { pode } = useAuth();
   const podeEmitir = pode("nfse_emissao.emitir");
+  const podeEmail = pode("nfse_notas.enviar_email");
   const tipo = ((lista.filtros.tipo as string | undefined) ?? "") as TipoDocumento;
   const resumo = useQuery({
     queryKey: ["faturas-resumo", tipo, lista.filtros.tomador_id ?? null],
@@ -205,6 +207,7 @@ export default function FaturasPage() {
                     Valor líquido
                   </th>
                   <ThOrdem campo="situacao" ordem={lista.ordem} onOrdem={lista.ordenar} className="px-3 py-2.5 font-medium">Situação</ThOrdem>
+                  <th className="w-10 px-2 py-2.5" aria-label="Enviar por e-mail" />
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -274,6 +277,9 @@ export default function FaturasPage() {
                     <td className="px-3 py-3">
                       <StatusBadge status={f.situacao} />
                       {f.pago_em && <p className="mt-0.5 text-[11px] text-muted-foreground num">em {data(f.pago_em)}</p>}
+                    </td>
+                    <td className="w-10 px-2 py-3">
+                      {podeEmail && f.situacao !== "cancelada" && <BotaoEmailFatura faturaId={f.id} codigo={f.codigo} />}
                     </td>
                   </tr>
                 ))}

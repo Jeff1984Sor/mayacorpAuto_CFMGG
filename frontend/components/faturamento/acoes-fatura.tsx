@@ -1,10 +1,11 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, DollarSign, FileX2 } from "lucide-react";
+import { Ban, DollarSign, FileX2, Mail } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { EnviarEmailNota } from "@/components/email/enviar-nota";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
@@ -44,6 +45,7 @@ export function AcoesFatura({ f, pago }: { f: FluxoCard; pago: boolean }) {
   const qc = useQueryClient();
   const { pode } = useAuth();
   const [dlg, setDlg] = useState<"baixa" | "nfse" | "fatura" | null>(null);
+  const [email, setEmail] = useState(false);
   const [baixa, setBaixa] = useState({ data: hoje(), valor: "", conta: "" });
   const [motivo, setMotivo] = useState("");
   const contas = useQuery({
@@ -81,6 +83,11 @@ export function AcoesFatura({ f, pago }: { f: FluxoCard; pago: boolean }) {
   const temNota = !!f.nfse_id && !f.nfse_cancelada;
   return (
     <div className="flex items-center justify-end gap-1.5">
+      {pode("nfse_notas.enviar_email") && (
+        <Bolinha titulo="Enviar NH e NF por e-mail" tom="border-info/40 bg-info/10 text-info-ink hover:bg-info/20" onClick={() => setEmail(true)}>
+          <Mail />
+        </Bolinha>
+      )}
       {!pago && pode("faturas.baixar") && (
         <Bolinha titulo="Dar baixa (registrar pagamento)" tom="border-success/40 bg-success/10 text-success-ink hover:bg-success/20" onClick={() => setDlg("baixa")}>
           <DollarSign />
@@ -97,6 +104,9 @@ export function AcoesFatura({ f, pago }: { f: FluxoCard; pago: boolean }) {
         </Bolinha>
       )}
 
+      {email && (
+        <EnviarEmailNota nfseId={null} faturaId={f.id} titulo={`Enviar ${f.titulo} por e-mail`} open={email} onOpenChange={setEmail} />
+      )}
       <FormDialog
         open={dlg === "baixa"}
         onOpenChange={(o) => !o && setDlg(null)}

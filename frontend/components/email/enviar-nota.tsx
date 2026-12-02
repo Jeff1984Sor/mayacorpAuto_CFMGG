@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { AviaoDecolando } from "./aviao";
 import { AnexosEscolha, emailValido, LinhaEmails, PreviaEmail, TextareaAuto } from "./pecas";
 
-const previaKey = (id: number) => ["email-previa", id] as const;
+const previaKey = (id: number | string) => ["email-previa", id] as const;
 
 function Historico({ envios }: { envios: EmailPreviaOut["envios"] }) {
   if (!envios.length) return <p className="px-1 py-2 text-sm text-muted-foreground">Esta nota ainda não foi enviada por e-mail.</p>;
@@ -51,23 +51,30 @@ function Historico({ envios }: { envios: EmailPreviaOut["envios"] }) {
   );
 }
 
-/** Compositor de e-mail de UMA nota (Para/Cc/Cco, assunto, corpo, anexos, pré-visualização ao vivo). */
+/** Compositor de e-mail de UMA nota (Para/Cc/Cco, assunto, corpo, anexos, pré-visualização ao vivo). Com `faturaId`
+ * é o e-mail da fatura ("Enviar NH e NF"): com NFS-e emitida vão a NF e a NH marcadas; sem nota, só a NH. */
 export function EnviarEmailNota({
   nfseId,
+  faturaId,
   numero,
+  titulo,
   open,
   onOpenChange,
 }: {
   nfseId: number | null;
+  faturaId?: number | null;
   numero?: number | string;
+  titulo?: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
   const qc = useQueryClient();
+  const base = faturaId ? `/nfse/faturas/${faturaId}` : `/nfse/notas/${nfseId}`;
+  const chave = faturaId ? `fatura-${faturaId}` : (nfseId ?? 0);
   const q = useQuery({
-    queryKey: previaKey(nfseId ?? 0),
-    queryFn: () => api.get<EmailPreviaOut>(`/nfse/notas/${nfseId}/email/previa`),
-    enabled: open && !!nfseId,
+    queryKey: previaKey(chave),
+    queryFn: () => api.get<EmailPreviaOut>(`${base}/email/previa`),
+    enabled: open && !!(faturaId || nfseId),
     staleTime: 0,
   });
   const p = q.data;
@@ -108,7 +115,7 @@ export function EnviarEmailNota({
 
   const enviar = useMutation({
     mutationFn: () =>
-      api.post<{ mensagem: string }>(`/nfse/notas/${nfseId}/enviar-email`, {
+      api.post<{ mensagem: string }>(`${base}/enviar-email`, {
         destinatarios: para,
         cc,
         cco,
@@ -120,7 +127,7 @@ export function EnviarEmailNota({
     onSuccess: (r) => {
       setVoando(true);
       toast.success(r?.mensagem ?? "E-mail enviado", { description: `Para ${para.join(", ")}` });
-      qc.invalidateQueries({ queryKey: previaKey(nfseId ?? 0) });
+      qc.invalidateQueries({ queryKey: previaKey(chave) });
       qc.invalidateQueries({ queryKey: ["nota"] });
       qc.invalidateQueries({ queryKey: ["notas"] });
       if (novos.length && salvar) qc.invalidateQueries({ queryKey: ["tomadores"] });
@@ -173,7 +180,7 @@ export function EnviarEmailNota({
             <Mail className="size-[18px]" />
           </span>
           <div className="min-w-0">
-            <DialogTitle className="text-base">Enviar NFS-e {numero ?? ""} por e-mail</DialogTitle>
+            <DialogTitle className="text-base">{titulo ?? `Enviar NFS-e ${numero ?? ""} por e-mail`}</DialogTitle>
             <DialogDescription className="text-xs">Revise destinatários, texto e anexos. O cliente recebe exatamente o que está à direita.</DialogDescription>
           </div>
         </div>
@@ -350,6 +357,39 @@ export function BotaoEmailNota({ nfseId, numero, tamanho = "icon-sm", rotulo }: 
         // eventos do diálogo (portal) não podem subir até a linha clicável da tabela
         <span className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           <EnviarEmailNota nfseId={nfseId} numero={numero} open={aberto} onOpenChange={setAberto} />
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Botão "Enviar NH e NF por e-mail" da fatura (tela de Faturas e Fluxo de Faturamento). */
+export function BotaoEmailFatura({ faturaId, codigo, className }: { faturaId: number; codigo: string; className?: string }) {
+  const [aberto, setAberto] = useState(false);
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAberto(true);
+              }}
+              aria-label={`Enviar ${codigo} por e-mail`}
+              className={cn("text-muted-foreground hover:text-info-ink", className)}
+            />
+          }
+        >
+          <Mail />
+        </TooltipTrigger>
+        <TooltipContent>Enviar NH e NF por e-mail</TooltipContent>
+      </Tooltip>
+      {aberto && (
+        <span className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <EnviarEmailNota nfseId={null} faturaId={faturaId} titulo={`Enviar ${codigo} por e-mail`} open={aberto} onOpenChange={setAberto} />
         </span>
       )}
     </>

@@ -16,7 +16,17 @@ from app.core.schemas import Mensagem, Pagina
 from app.modules.rpa_nfse import fatura as faturas
 from app.modules.rpa_nfse import service
 from app.modules.rpa_nfse.models import Fatura, Nfse, StatusFatura, StatusNfse, TipoFatura, Tomador
-from app.modules.rpa_nfse.schemas import BaixaLoteFalha, BaixaLoteIn, BaixaLoteOut, BaixaManualIn, FaturaOut, ZipIn
+from app.modules.rpa_nfse.schemas import (
+    AnexoEmail,
+    BaixaLoteFalha,
+    BaixaLoteIn,
+    BaixaLoteOut,
+    BaixaManualIn,
+    EmailPreviaOut,
+    EnviarEmailIn,
+    FaturaOut,
+    ZipIn,
+)
 
 router = APIRouter(prefix="/nfse", tags=["Faturas"])
 
@@ -331,6 +341,52 @@ def alterar(fid: int, dados: FaturaPatch, ctx: Operador):
                 depois={"vencimento": str(f.data_vencimento), "desconto": str(f.desconto), "juros": str(f.juros)})
     ctx.db.commit()
     return fatura_out(f)
+
+
+@router.get("/faturas/{fid}/email/previa", response_model=EmailPreviaOut)
+def previa_email_fatura(fid: int, ctx: Ctx):
+    """Compositor do botão "Enviar NH e NF": com NFS-e emitida é o e-mail da nota com a NF e a fatura marcadas;
+    sem nota, só a fatura."""
+    f = _fatura(ctx, fid)
+    m = service.montar_email_fatura(ctx.db, f)
+    ctx.db.commit()  # o PDF da fatura pode ter sido gerado agora
+    n = service.nota_da_fatura(f)
+    envios = sorted(n.envios, key=lambda e: e.enviado_em, reverse=True) if n else []
+    return EmailPreviaOut(
+        remetente=m["remetente"], para=m["para"], cc=m["cc"], cco=m["cco"], assunto=m["assunto"], corpo=m["corpo"],
+        anexos=[AnexoEmail(tipo=a["tipo"], nome=a["nome"], tamanho=a["tamanho"], padrao=a["padrao"]) for a in m["anexos"]],
+        emails_cliente=m["emails_cliente"], cliente_id=f.tomador_id,
+        envios=[{"destinatarios": e.destinatarios, "cc": e.cc or [], "cco": e.cco or [], "assunto": e.assunto,
+                 "anexos": e.anexos or [], "usuario_nome": e.usuario_nome, "status": e.status,
+                 "enviado_em": e.enviado_em.isoformat(), "erro": e.erro} for e in envios],
+    )
+
+
+@router.post("/faturas/{fid}/enviar-email", response_model=Mensagem)
+def enviar_email_fatura(fid: int, dados: EnviarEmailIn, ctx: Operador):
+    f = _fatura(ctx, fid)
+    if dados.anexos is not None and not set(dados.anexos) <= {"pdf", "xml", "fatura"}:
+        raise HTTPException(400, "Anexo desconhecido.")
+    para = [str(e).lower() for e in dados.destinatarios] if dados.destinatarios else None
+    try:
+        r = service.enviar_email_fatura(
+            ctx.db, f, para, cc=[str(e).lower() for e in dados.cc] if dados.cc is not None else None,
+            cco=[str(e).lower() for e in dados.cco] if dados.cco is not None else None,
+            assunto=dados.assunto, corpo=dados.corpo, anexos=dados.anexos, usuario_nome=ctx.usuario.nome)
+    except service.RegraNegocio as e:
+        raise HTTPException(400, str(e)) from e
+    novos = []
+    if dados.salvar_no_cliente and para and f.tomador:
+        novos = [e for e in para if e not in (f.tomador.emails or [])]
+        if novos:
+            f.tomador.emails = [*(f.tomador.emails or []), *novos]
+    ctx.auditar("fatura.enviar_email", "fatura", f.id, descricao=f"{f.codigo} → {', '.join(r['destinatarios'])}"
+                + ("" if r["status"] == "enviado" else f" (falhou: {r['erro']})"))
+    ctx.db.commit()
+    if r["status"] != "enviado":
+        raise HTTPException(502, f"Falha no envio: {r['erro']}")
+    extra = f" · {len(novos)} e-mail(s) novo(s) salvo(s) no cadastro do cliente" if novos else ""
+    return Mensagem(mensagem=f"{f.codigo} enviada para {', '.join(r['destinatarios'])}.{extra}")
 
 
 @router.post("/faturas/baixa-lote", response_model=BaixaLoteOut)

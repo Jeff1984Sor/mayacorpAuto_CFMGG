@@ -585,6 +585,86 @@ def enviar_email_nota(
     return envio
 
 
+# ---------------------------------------------------------------- e-mail da fatura (NH/ND, com a NF quando houver)
+def nota_da_fatura(fat) -> Nfse | None:
+    """A NFS-e que vai junto no e-mail da fatura: emitida e com arquivos (migrada não tem PDF/XML)."""
+    n = fat.nfse
+    return n if n and n.status == StatusNfse.emitida and not nota_migrada(n) else None
+
+
+def _emails_do_tomador(tomador) -> list[str]:
+    if not tomador:
+        return []
+    emails = list(tomador.emails or []) + [c["email"] for c in tomador.contatos or [] if c.get("recebe_notas") and c.get("email")]
+    return list(dict.fromkeys(e.lower() for e in emails))
+
+
+def montar_email_fatura(db: Session, fat) -> dict:
+    """O e-mail da fatura no mesmo formato do da nota. Com NFS-e emitida é o e-mail da nota com a NF (PDF) e a fatura
+    já marcadas; sem nota (ND, ou NH ainda sem NFS-e) vai só a fatura, com texto próprio."""
+    from app.modules.rpa_nfse import fatura as faturas
+    from app.modules.rpa_nfse.models import TipoFatura
+    from app.modules.rpa_nfse.pdf import brl
+
+    if (n := nota_da_fatura(fat)) is not None:
+        m = montar_email(db, n)
+        for a in m["anexos"]:
+            if a["tipo"] in ("pdf", "fatura"):
+                a["padrao"] = True
+        return m
+    if not fat.pdf_path or not Path(fat.pdf_path).exists():
+        faturas.salvar_pdf(db, fat, config_nfse(db, fat.tenant_id))
+    cfg = db.get(ConfigNotificacao, fat.tenant_id)
+    ident = db.get(Identidade, fat.tenant_id)
+    rotulo = "Nota de Débito" if fat.tipo == TipoFatura.despesas else "Nota de Honorários"
+    cliente = (fat.tomador.nome if fat.tomador else "") or faturas.dados_cliente(fat).get("nome", "")
+    emissora = ident.nome_exibicao if ident else fat.emissora.razao_social
+    corpo = (f"Olá, {cliente}.\n\nSegue a {rotulo} {fat.codigo}, no valor de {brl(fat.total)}, "
+             f"com vencimento em {fat.data_vencimento:%d/%m/%Y}.")
+    if assinatura := assinatura_email(db, fat.tenant_id):
+        corpo += "\n\n" + assinatura
+    emails = _emails_do_tomador(fat.tomador)
+    caminho = Path(fat.pdf_path)
+    return {
+        "remetente": f"{cfg.remetente_nome} <{cfg.remetente_email}>" if cfg else settings.smtp_from,
+        "para": emails, "cc": list(cfg.email_cc_padrao or []) if cfg else [], "cco": list(cfg.email_cco_padrao or []) if cfg else [],
+        "assunto": f"{rotulo} {fat.codigo} — {emissora}", "corpo": corpo,
+        "anexos": [{"tipo": "fatura", "nome": f"{fat.codigo.replace(' ', '_').replace('/', '-')}.pdf", "caminho": str(caminho),
+                    "mime": "application/pdf", "padrao": True, "tamanho": caminho.stat().st_size}],
+        "emails_cliente": emails,
+    }
+
+
+def enviar_email_fatura(db: Session, fat, destinatarios: list[str] | None = None, *, cc: list[str] | None = None,
+                        cco: list[str] | None = None, assunto: str | None = None, corpo: str | None = None,
+                        anexos: list[str] | None = None, usuario_nome: str | None = None) -> dict:
+    """Envia a fatura ao cliente. Com NFS-e emitida usa o envio da nota (fica no histórico da nota); sem nota envia a
+    fatura direto. Devolve {destinatarios, status, erro}."""
+    from app.core import email as mail
+    from app.modules.rpa_nfse.models import StatusFatura
+
+    if fat.status == StatusFatura.cancelada:
+        raise RegraNegocio("Fatura cancelada não é enviada ao cliente.")
+    if (n := nota_da_fatura(fat)) is not None:
+        envio = enviar_email_nota(db, n, destinatarios, cc=cc, cco=cco, assunto=assunto, corpo=corpo,
+                                  anexos=anexos if anexos is not None else ["pdf", "fatura"], usuario_nome=usuario_nome)
+        return {"destinatarios": envio.destinatarios, "status": envio.status, "erro": envio.erro}
+    base = montar_email_fatura(db, fat)
+    para = list(dict.fromkeys(destinatarios or base["para"]))
+    if not para:
+        raise RegraNegocio("O cliente não tem e-mail cadastrado.")
+    escolhidos = set(anexos) if anexos is not None else {"fatura"}
+    arquivos = [(a["nome"], Path(a["caminho"]).read_bytes(), a["mime"]) for a in base["anexos"] if a["tipo"] in escolhidos]
+    try:
+        mail.enviar(para, (assunto or base["assunto"]).strip(), corpo or base["corpo"], anexos=arquivos,
+                    config=db.get(ConfigNotificacao, fat.tenant_id),
+                    cc=list(dict.fromkeys(cc if cc is not None else base["cc"])),
+                    cco=list(dict.fromkeys(cco if cco is not None else base["cco"])))
+    except Exception as e:  # noqa: BLE001
+        return {"destinatarios": para, "status": "falhou", "erro": str(e)[:500]}
+    return {"destinatarios": para, "status": "enviado", "erro": None}
+
+
 class _Seguro(dict):
     def __missing__(self, k):
         return "{" + k + "}"
