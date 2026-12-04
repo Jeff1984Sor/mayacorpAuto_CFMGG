@@ -79,6 +79,11 @@ class ContratoIn(BaseModel):
     data_fim: date | None = None
     ativo: bool = True
     observacao: str | None = None
+    # cobrança (contrato_cobranca.py); só mudam quando vêm no pedido (telas antigas não apagam nada)
+    vencimento_modo: str | None = Field(default=None, pattern="^(emissao|dias|dia_mes)$")  # vazio = padrão do escritório
+    vencimento_dia: int | None = Field(default=None, ge=0, le=365)
+    forma_pagamento: str | None = Field(default=None, pattern="^(boleto|pix|transferencia|cartao|outro)$")
+    revisor_id: int | None = None
 
 
 class ContratoOut(Schema):
@@ -98,6 +103,11 @@ class ContratoOut(Schema):
     observacao: str | None
     qtd_casos: int = 0
     qtd_regras: int = 0
+    vencimento_modo: str | None = None
+    vencimento_dia: int | None = None
+    forma_pagamento: str | None = None
+    revisor_id: int | None = None
+    revisor_nome: str | None = None
 
 
 class AreaIn(BaseModel):
@@ -208,6 +218,7 @@ class CasoIn(BaseModel):
     tipo_vinculo: TipoVinculo | None = None
     sigiloso: bool | None = None
     observacoes: str | None = None
+    revisor_id: int | None = None  # revisor da fatura deste caso (vazio = o do contrato)
     # dados só do tipo do caso (mande o bloco do tipo; os outros ficam vazios)
     contencioso: "ContenciosoDados | None" = None
     consultivo: "ConsultivoDados | None" = None
@@ -407,6 +418,7 @@ class CasoOut(Schema):
     tipo_vinculo: TipoVinculo | None = None
     sigiloso: bool = False
     observacoes: str | None = None
+    revisor_id: int | None = None  # revisor da fatura deste caso (vazio = o do contrato)
     contencioso: ContenciosoDados | None = None  # só o bloco do tipo do caso vem preenchido
     consultivo: ConsultivoDados | None = None
     administrativo: AdministrativoDados | None = None
@@ -709,6 +721,9 @@ class RevisaoOut(RevisaoResumoOut):
     itens: list[RevisaoItemOut]
     casos: list[dict]  # casos do contrato, para os formulários
     total_horas: Decimal
+    # prévia da regra de retenção (retencao.resumo_da_revisao): regra, lancado, bruto, gross_up, retencoes
+    # {"IR": v...}, retencoes_total e liquido. Vazio na ND e em revisão concluída
+    retencao: dict | None = None
 
 
 class RevisaoPatch(BaseModel):

@@ -65,6 +65,12 @@ export interface ContratoIn {
   data_fim: string | null;
   ativo: boolean;
   observacao: string | null;
+  /** cobrança (lib/cobranca.ts). Vencimento vazio = o padrão do escritório */
+  vencimento_modo?: "emissao" | "dias" | "dia_mes" | null;
+  vencimento_dia?: number | null;
+  forma_pagamento?: string | null;
+  /** responsável da revisão nova deste contrato */
+  revisor_id?: number | null;
 }
 
 export interface ContratoOut extends Omit<ContratoIn, "pagadores"> {
@@ -75,6 +81,7 @@ export interface ContratoOut extends Omit<ContratoIn, "pagadores"> {
   tabela_preco_nome: string | null;
   qtd_casos: number;
   qtd_regras: number;
+  revisor_nome?: string | null;
 }
 
 export type Polo = "ativo" | "passivo" | "terceiro" | "consultivo";
@@ -151,6 +158,8 @@ export interface CasoIn {
   tipo_vinculo?: TipoVinculo | null;
   sigiloso?: boolean | null;
   observacoes?: string | null;
+  /** revisor da fatura deste caso (vazio = o do contrato) */
+  revisor_id?: number | null;
   /** dados só do tipo do caso (mande o bloco do tipo) */
   contencioso?: ContenciosoDados | null;
   consultivo?: ConsultivoDados | null;
@@ -451,6 +460,20 @@ export interface RevisaoOut extends RevisaoResumo {
   itens: RevisaoItem[];
   casos: { id: number; numero: number; titulo: string }[];
   total_horas: Decimal;
+  /** prévia da regra de retenção (bruto, retidos, líquido); vazio na ND e em revisão concluída */
+  retencao?: PreviaRetencaoOut | null;
+}
+
+/** Regra de retenção aplicada a um valor (faturamento/retencao.py); `retencoes` = {"IR": "159.83", ...} */
+export interface PreviaRetencaoOut {
+  regra: "sem" | "com" | "gross_up" | "varias";
+  regra_rotulo: string;
+  lancado: Decimal;
+  bruto: Decimal;
+  gross_up: Decimal;
+  retencoes: Record<string, Decimal>;
+  retencoes_total: Decimal;
+  liquido: Decimal;
 }
 
 export interface FluxoCard {
@@ -477,6 +500,9 @@ export interface FluxoCard {
   nfse_cancelada?: boolean;
   origem?: string;
   pago_em?: string | null;
+  /** fatura gerada por uma revisão: link para o histórico de versões */
+  revisao_id?: number | null;
+  revisao_numero?: number | null;
 }
 
 export type ColunaFluxo = "em_revisao" | "aguardando_nfse" | "a_receber" | "vencidas" | "pagas";

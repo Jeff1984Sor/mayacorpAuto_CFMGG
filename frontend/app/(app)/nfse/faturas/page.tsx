@@ -273,6 +273,11 @@ export default function FaturasPage() {
                           − {moeda(f.retencoes ?? 0)} retidos
                         </span>
                       )}
+                      {toNum(f.gross_up ?? 0) > 0 && (
+                        <span className="block text-[11px] text-info-ink" title="Gross up: o líquido é o valor lançado; a fatura e a nota foram ao bruto">
+                          gross up + {moeda(f.gross_up ?? 0)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-3">
                       <StatusBadge status={f.situacao} />

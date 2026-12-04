@@ -17,8 +17,20 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    pass
+    # por cliente: a lista de campos da fatura e da nota (rótulo, de onde vem, onde sai, obrigatório)
+    with op.batch_alter_table("tomador") as batch_op:
+        batch_op.add_column(sa.Column("campos_nota", sa.JSON(), nullable=True))
+    # valores digitados (campos livres): na revisão até virar fatura, depois na fatura
+    with op.batch_alter_table("fat_revisao") as batch_op:
+        batch_op.add_column(sa.Column("campos_valores", sa.JSON(), nullable=True))
+    with op.batch_alter_table("fatura") as batch_op:
+        batch_op.add_column(sa.Column("campos_valores", sa.JSON(), nullable=True))
 
 
 def downgrade() -> None:
-    pass
+    with op.batch_alter_table("fatura") as batch_op:
+        batch_op.drop_column("campos_valores")
+    with op.batch_alter_table("fat_revisao") as batch_op:
+        batch_op.drop_column("campos_valores")
+    with op.batch_alter_table("tomador") as batch_op:
+        batch_op.drop_column("campos_nota")

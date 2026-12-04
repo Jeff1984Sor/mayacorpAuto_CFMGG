@@ -587,6 +587,9 @@ export interface FaturaOut {
   retencoes?: Decimal;
   /** o que o cliente paga de fato: total − retenções */
   valor_liquido?: Decimal | null;
+  /** regra de retenção com que a fatura nasceu (sem | com | gross_up; vazio = com) e o acréscimo do gross up */
+  regra_retencao?: "sem" | "com" | "gross_up" | null;
+  gross_up?: Decimal | null;
   /** link público da nota fiscal na Prefeitura */
   nfse_link?: string | null;
   status: "aberta" | "paga" | "cancelada";

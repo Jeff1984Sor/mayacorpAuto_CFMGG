@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -36,6 +36,9 @@ import { useProfissionais } from "@/components/faturamento/dialogos";
 import { EnriquecerIA, erroHoras, HorasInput, minutosDe } from "@/components/faturamento/horas-input";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
 import { IaBadge, IaGauge } from "@/components/faturamento/ia-score";
+import { CamposDaFatura } from "@/components/faturamento/campos-nota";
+import { PreviaRetencao } from "@/components/faturamento/regra-retencao";
+import { HistoricoVersoes } from "@/components/faturamento/revisao-versoes";
 import { Diferenca, diasDesde, STATUS_REVISAO } from "@/components/faturamento/revisao-util";
 import { AnimatedNumber } from "@/components/mayacorp/animated-number";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
@@ -778,6 +781,7 @@ export default function RevisaoPage() {
   const { pode } = useAuth();
   const podeEditar = pode("revisoes.editar");
   const podeAprovar = pode("revisoes.aprovar");
+  const verVersoes = useSearchParams().get("versoes") === "1"; // link "Histórico de versões" da fatura e do Fluxo
   const chave = ["fat", "revisao", rid];
   const q = useQuery({ queryKey: chave, queryFn: () => api.get<RevisaoOut>(`/faturamento/revisoes/${rid}`) });
   const [destaque, setDestaque] = useState<number | null>(null);
@@ -899,6 +903,9 @@ export default function RevisaoPage() {
                 Período {data(r.de)} a {data(r.ate)} · aberta {dias === 0 ? "hoje" : `há ${dias} dia${dias === 1 ? "" : "s"}`}
                 {r.responsavel_nome && ` por ${r.responsavel_nome}`}
               </p>
+              <div className="mt-3">
+                <HistoricoVersoes rid={rid} podeRestaurar={aberta} abertoInicial={verVersoes} />
+              </div>
             </div>
             <dl className="grid grid-cols-3 gap-4 sm:gap-8">
               <div>
@@ -1104,6 +1111,12 @@ export default function RevisaoPage() {
             )}
           </section>
 
+          {/* regra de retenção do cliente: bruto, tributos retidos e o que o cliente paga */}
+          <PreviaRetencao previa={r.retencao} className="card-surface" />
+
+          {/* campos do cliente (nº de autorização etc.): vão para a fatura e a nota */}
+          <CamposDaFatura alvo="revisao" id={rid} podeEditar={podeEditar} />
+
           {/* observações */}
           <section className="card-surface grid gap-4 p-4 md:grid-cols-2">
             <CampoTexto
@@ -1220,6 +1233,7 @@ export default function RevisaoPage() {
               </span>
             </div>
           )}
+          <PreviaRetencao previa={r.retencao} className="mt-2 bg-card" />
           {r.nota_ia == null && (
             <p className="mt-2 flex items-center gap-1.5 text-xs text-warning-ink">
               <Sparkles className="size-3.5" /> Ainda não passou pelo Revisor IA.

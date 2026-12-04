@@ -202,6 +202,8 @@ def validar(rps: Rps, ctx: ContextoValidacao, duplicados_no_arquivo: set[str] | 
     problemas.extend(problemas_tomador(tom))
     if rps.tomador_novo:
         problemas.append(_p("tomador", "aviso", "Tomador novo: será cadastrado automaticamente."))
+    if (rps.dados_json or {}).get("aviso_discriminacao"):  # texto cortado para caber os campos do cliente
+        problemas.append(_p("discriminacao", "aviso", rps.dados_json["aviso_discriminacao"]))
 
     # ---- Layout 2 (IBS/CBS) da Prefeitura de SP; no Emissor Nacional o que falta é o código do serviço
     if nacional and len(so_digitos(getattr(ctx.emissora, "cod_trib_nacional", None))) != 6:
@@ -214,6 +216,10 @@ def validar(rps: Rps, ctx: ContextoValidacao, duplicados_no_arquivo: set[str] | 
             )
 
     dados = dict(rps.dados_json or {})
+    if dados.get("sem_retencao"):  # fatura com a regra "sem retenção" (faturamento/retencao.py): nada retido
+        params = {**params, **{c: "0" for c in CAMPOS_RETENCAO}}
+        if params.get("retencao_pis_cofins"):
+            params["retencao_pis_cofins"] = "0"  # PIS/COFINS/CSLL não retidos
     dados["layout2"] = params
     rps.dados_json = dados
     rps.erros_json = problemas

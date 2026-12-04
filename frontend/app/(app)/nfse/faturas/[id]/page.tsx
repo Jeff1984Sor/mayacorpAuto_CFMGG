@@ -24,6 +24,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { CamposDaFatura } from "@/components/faturamento/campos-nota";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
 import { Mono } from "@/components/mayacorp/brand";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
@@ -80,6 +81,7 @@ export default function FaturaDetalhePage() {
   const [pagar, setPagar] = useState(false);
   const [desfazer, setDesfazer] = useState(false);
   const [copiado, setCopiado] = useState(false);
+  const [pdfVersao, setPdfVersao] = useState(0); // campos do cliente salvos: o PDF é refeito
   const [form, setForm] = useState({ venc: "", desconto: "", juros: "" });
   const [baixa, setBaixa] = useState({ data: hoje(), valor: "", conta: "" });
   const [cancelar, setCancelar] = useState(false);
@@ -222,10 +224,18 @@ export default function FaturaDetalhePage() {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
         <div className="card-surface h-[72dvh] min-h-[560px] overflow-hidden">
-          <PdfInline id={fid} versao={`${f.status}-${f.data_vencimento}-${f.total}`} />
+          <PdfInline id={fid} versao={`${f.status}-${f.data_vencimento}-${f.total}-${pdfVersao}`} />
         </div>
 
         <div className="space-y-4">
+          {f.origem === "faturamento" && (
+            <CamposDaFatura
+              alvo="fatura"
+              id={fid}
+              podeEditar={pode("faturas.editar")}
+              onSalvo={() => setPdfVersao((v) => v + 1)}
+            />
+          )}
           <div className="card-surface overflow-hidden">
             <div className={cn("h-1.5", f.situacao === "paga" ? "bg-success" : f.situacao === "vencida" ? "bg-danger" : "brand-gradient")} />
             <div className="p-5">

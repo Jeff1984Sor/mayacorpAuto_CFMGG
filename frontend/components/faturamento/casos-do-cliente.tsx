@@ -32,7 +32,9 @@ import { cn } from "@/lib/utils";
 
 import { TIPOS_CAMPO, useAreas, useCampos } from "./campos-adicionais";
 import { CampoDialog } from "./config-ficha";
+import { CamposNotaCliente } from "./campos-nota";
 import { ImportarCasosDialog } from "./importar-casos";
+import { RegraRetencaoCliente } from "./regra-retencao";
 import {
   PADRAO_TITULO,
   type ModeloTituloOut,
@@ -450,6 +452,9 @@ export function CasosDoCliente({
         </div>
       </section>
 
+      {/* ---------------- regra de retenção de impostos deste cliente (salva sozinha) */}
+      <RegraRetencaoCliente tomadorId={tomadorId} nomeCliente={nomeCliente} />
+
       {/* ---------------- texto da nota fiscal deste cliente */}
       <section className="rounded-2xl border p-4">
         <div className="mb-3 flex items-start gap-3">
@@ -557,6 +562,9 @@ export function CasosDoCliente({
           configuração dos casos
         </Button>
       </div>
+
+      {/* ---------------- campos da fatura e da nota (nº de autorização, caso, valor líquido...) */}
+      <CamposNotaCliente tomadorId={tomadorId} nomeCliente={nomeCliente} />
 
       <CampoDialog
         open={!!dlg}

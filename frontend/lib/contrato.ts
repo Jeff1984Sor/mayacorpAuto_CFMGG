@@ -8,6 +8,8 @@ import type { ContratoOut } from "./faturamento";
 
 export interface ConfigFaturamento {
   usa_contrato: boolean;
+  /** regra de retenção de impostos do escritório (components/faturamento/regra-retencao.tsx); vazio no PUT = não muda */
+  regra_retencao?: "sem" | "com" | "gross_up" | null;
 }
 
 export const CHAVE_CONFIG_FATURAMENTO = ["fat-config"];

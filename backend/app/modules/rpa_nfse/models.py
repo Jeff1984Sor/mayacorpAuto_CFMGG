@@ -184,6 +184,10 @@ class Tomador(Base, Timestamped):
     nota_campo_inicio_id: Mapped[int | None] = mapped_column(Integer)
     # Ao faturar: contrato (tudo numa fatura/nota, o padrão) | caso (uma por caso) | cobranca (uma por cobrança)
     fatura_agrupamento: Mapped[str | None] = mapped_column(String(10))
+    # Campos da fatura e da nota deste cliente (nº de autorização, caso, valor líquido...): faturamento/campos_nota.py
+    campos_nota: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    # Regra de retenção de impostos só deste cliente: sem | com | gross_up (vazio = a do escritório) — faturamento/retencao.py
+    regra_retencao: Mapped[str | None] = mapped_column(String(10))
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # inativo: some das listas de escolha
     # O cliente é uma parte: a Pessoa dele no cadastro único (1:1). Preenchido sozinho antes de todo flush (abaixo);
     # o id do cliente é o "código do cliente" que aparece na Pessoa.
@@ -438,6 +442,12 @@ class Fatura(Base, Timestamped):
     pago_em: Mapped[date | None] = mapped_column(Date)
     pdf_path: Mapped[str | None] = mapped_column(String(500))
     observacao: Mapped[str | None] = mapped_column(Text)
+    forma_pagamento: Mapped[str | None] = mapped_column(String(15))  # a do contrato ao faturar (sai na NH)
+    campos_valores: Mapped[dict | None] = mapped_column(JSON)  # campos livres do cliente (faturamento/campos_nota.py)
+    # regra de retenção valendo quando a fatura nasceu (faturamento/retencao.py): sem | com | gross_up; vazio = com
+    # (faturas antigas e as da Lello). No gross up, `gross_up` é o acréscimo já somado em `valor` (bruto − líquido)
+    regra_retencao: Mapped[str | None] = mapped_column(String(10))
+    gross_up: Mapped[Decimal | None] = mapped_column(Dinheiro)
 
     nfse: Mapped["Nfse | None"] = relationship()
     emissora: Mapped[Emissora] = relationship()

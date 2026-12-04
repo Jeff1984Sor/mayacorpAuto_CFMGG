@@ -333,6 +333,8 @@ def corrigir_rps(db: Session, lote: Lote, rps: Rps, patch: dict) -> Rps:
         rps.tomador_novo = cad is None and bool(tom.get("cpf_cnpj"))
     dados["editado"] = True
     dados["problemas_leitura"] = []
+    if patch.get("discriminacao") is not None:  # o usuário reviu o texto: o aviso de corte sai
+        dados.pop("aviso_discriminacao", None)
     rps.dados_json = dados
     if rps.status == StatusRps.rejeitado:
         rps.status = StatusRps.ok

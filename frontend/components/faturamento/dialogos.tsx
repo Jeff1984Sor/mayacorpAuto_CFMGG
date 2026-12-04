@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { FormaPagamentoSelect, RevisorSelect, VencimentoCampo } from "@/components/faturamento/cobranca-campos";
 import { erroPagadores, PagadoresCampo } from "@/components/faturamento/pagadores";
 import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
@@ -23,6 +24,7 @@ import {
   type TabelaOut,
   type ValorCampo,
 } from "@/lib/faturamento";
+import { erroVencimento } from "@/lib/cobranca";
 import { paraBr, paraDecimalApi } from "@/lib/financeiro";
 import { cn } from "@/lib/utils";
 import type { Pagina, TomadorOut } from "@/lib/types";
@@ -122,6 +124,10 @@ export function ContratoDialog({
     data_fim: null,
     ativo: true,
     observacao: null,
+    vencimento_modo: null,
+    vencimento_dia: null,
+    forma_pagamento: null,
+    revisor_id: null,
   });
   const [buscaCli, setBuscaCli] = useState("");
   const clientes = useQuery({
@@ -154,6 +160,10 @@ export function ContratoDialog({
             data_fim: contrato.data_fim,
             ativo: contrato.ativo,
             observacao: contrato.observacao,
+            vencimento_modo: contrato.vencimento_modo ?? null,
+            vencimento_dia: contrato.vencimento_dia ?? null,
+            forma_pagamento: contrato.forma_pagamento ?? null,
+            revisor_id: contrato.revisor_id ?? null,
           }
         : {
             tomador_id: tomadorId ?? 0,
@@ -166,6 +176,10 @@ export function ContratoDialog({
             data_fim: null,
             ativo: true,
             observacao: null,
+            vencimento_modo: null,
+            vencimento_dia: null,
+            forma_pagamento: null,
+            revisor_id: null,
           },
     );
     setBuscaCli("");
@@ -229,7 +243,9 @@ export function ContratoDialog({
       onSubmit={(e) => {
         e.preventDefault();
         if (!f.tomador_id) return toast.error("Escolha o cliente.");
-        const erro = erroPagadores(f.pagadores);
+        const erro =
+          erroPagadores(f.pagadores) ??
+          erroVencimento({ modo: f.vencimento_modo ?? null, dia: f.vencimento_dia ?? null, data: null });
         if (erro) return toast.error(erro);
         salvar.mutate();
       }}
@@ -351,6 +367,21 @@ export function ContratoDialog({
             onChange={(v) => set("tabela_preco_id", v)}
             vazio="Nenhuma"
           />
+        </Field>
+        <Field label="Vencimento da fatura" htmlFor="contrato-vencimento" className="sm:col-span-2" dica="Vazio = o padrão do escritório (Configurações › Automações).">
+          <VencimentoCampo
+            id="contrato-vencimento"
+            valor={{ modo: f.vencimento_modo ?? null, dia: f.vencimento_dia ?? null, data: null }}
+            onChange={(v) =>
+              setF((o) => ({ ...o, vencimento_modo: (v.modo || null) as ContratoIn["vencimento_modo"], vencimento_dia: v.dia }))
+            }
+          />
+        </Field>
+        <Field label="Forma de pagamento" htmlFor="contrato-forma" dica="Sai na Nota de Honorários.">
+          <FormaPagamentoSelect id="contrato-forma" valor={f.forma_pagamento ?? null} onChange={(v) => set("forma_pagamento", v)} />
+        </Field>
+        <Field label="Revisor da fatura" htmlFor="contrato-revisor" dica="Responsável pela revisão (o do caso vence este).">
+          <RevisorSelect id="contrato-revisor" valor={f.revisor_id ?? null} onChange={(v) => set("revisor_id", v)} />
         </Field>
         <div className={cn("grid grid-cols-2 gap-3 sm:col-span-2 sm:max-w-sm", simples && "hidden")}>
           <Field label="Início" htmlFor="contrato-inicio">

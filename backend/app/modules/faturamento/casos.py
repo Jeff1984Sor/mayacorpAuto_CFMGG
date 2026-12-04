@@ -30,7 +30,7 @@ from app.modules.tribunais import cnj
 # campos de CasoIn que não são coluna direta do caso (tratados em `aplicar`)
 CAMPOS_NOVOS = {"tipo", "tipo_caso", "equipe_ids", "etiqueta_ids", "motivo_encerramento_id", "origem_id", "centro_custo_id",
                 "valor_estimado", "caso_pai_id", "tipo_vinculo", "sigiloso", "observacoes", "contencioso", "consultivo",
-                "administrativo"}
+                "administrativo", "revisor_id"}
 _DIRETOS = ("valor_estimado", "tipo_vinculo", "observacoes")
 
 JUSTICA_DO_TIPO = {TipoCaso.judicial_estadual: "estadual", TipoCaso.judicial_federal: "federal",
@@ -121,6 +121,11 @@ def _aplicar_comuns(ctx, c: Caso, dados) -> None:
             setattr(c, campo, getattr(dados, campo))
     if "sigiloso" in enviados:
         c.sigiloso = bool(dados.sigiloso)
+    if "revisor_id" in enviados:  # revisor da fatura do caso (contrato_cobranca.revisor)
+        u = db.get(Usuario, dados.revisor_id) if dados.revisor_id else None
+        if dados.revisor_id and (not u or u.tenant_id != t):
+            raise HTTPException(400, "Revisor não encontrado.")
+        c.revisor_id = dados.revisor_id
     for campo, lista, rotulo in (("motivo_encerramento_id", "motivo_encerramento", "Motivo de encerramento"),
                                  ("origem_id", "origem", "Origem da captação"), ("centro_custo_id", "centro_custo", "Centro de custo")):
         if campo in enviados:
@@ -478,4 +483,5 @@ def saida(ctx, c: Caso, ficha: bool = True, lote: dict | None = None) -> dict:
         "valor_estimado": c.valor_estimado, "caso_pai_id": c.caso_pai_id,
         "caso_pai_titulo": f"#{pai.numero} {pai.titulo}" if pai else None,
         "tipo_vinculo": c.tipo_vinculo, "sigiloso": bool(c.sigiloso), "observacoes": c.observacoes,
+        "revisor_id": c.revisor_id,
     }

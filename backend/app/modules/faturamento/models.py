@@ -90,6 +90,8 @@ class ConfigFaturamento(Base, Timestamped):
     # 1ª linha da fatura de honorários e da NFS-e dela; vazio = "Honorários advocatícios". O painel MayaCorp usa
     # "Serviços prestados" (posto por app/controle/faturamento_admin.py)
     texto_servico: Mapped[str | None] = mapped_column(String(80))
+    # Regra de retenção de impostos federais (retencao.py): sem | com (padrão, o comportamento antigo) | gross_up
+    regra_retencao: Mapped[str] = mapped_column(String(10), default="com", server_default="com")
 
 
 class Contrato(Base, Timestamped):
@@ -107,6 +109,12 @@ class Contrato(Base, Timestamped):
     data_fim: Mapped[date | None] = mapped_column(Date)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
     observacao: Mapped[str | None] = mapped_column(Text)
+    # cobrança do contrato (contrato_cobranca.py). Vencimento: vazio = o padrão do escritório (Configurações ›
+    # Automações) · emissao (no dia) · dias (N dias após a emissão) · dia_mes (todo dia N do mês)
+    vencimento_modo: Mapped[str | None] = mapped_column(String(10))
+    vencimento_dia: Mapped[int | None] = mapped_column(Integer)
+    forma_pagamento: Mapped[str | None] = mapped_column(String(15))  # boleto | pix | transferencia | cartao | outro
+    revisor_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))  # responsável da revisão nova
 
     tomador = relationship("Tomador")
     regras: Mapped[list["RegraCobranca"]] = relationship(
@@ -244,6 +252,7 @@ class Caso(Base, Timestamped):
     tipo_vinculo: Mapped[str | None] = mapped_column(String(15))  # recurso | incidente | apenso | desdobramento | conexo | judicializacao
     sigiloso: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # só a equipe vê
     observacoes: Mapped[str | None] = mapped_column(Text)
+    revisor_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))  # revisor da fatura: vence o do contrato
 
     contrato: Mapped[Contrato] = relationship(back_populates="casos")
     equipe: Mapped[list["CasoEquipe"]] = relationship(cascade="all, delete-orphan")
@@ -515,10 +524,18 @@ class Revisao(Base, Timestamped):
     responsavel_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
     observacao: Mapped[str | None] = mapped_column(Text)  # vai para a fatura
     nota_interna: Mapped[str | None] = mapped_column(Text)
+    # só nesta fatura (Fluxo › Alterar), vazio = o do contrato: [{"tomador_id", "percentual"}], vencimento
+    # (padrao | emissao | dias | dia_mes | data) e forma de pagamento — contrato_cobranca.py
+    pagadores: Mapped[list | None] = mapped_column(JSON)
+    vencimento_modo: Mapped[str | None] = mapped_column(String(10))
+    vencimento_dia: Mapped[int | None] = mapped_column(Integer)
+    vencimento_data: Mapped[date | None] = mapped_column(Date)
+    forma_pagamento: Mapped[str | None] = mapped_column(String(15))
     ia_analise: Mapped[dict | None] = mapped_column(JSON)
     fatura_id: Mapped[int | None] = mapped_column(ForeignKey("fatura.id"))
     concluida_em: Mapped[date | None] = mapped_column(Date)
     eventos: Mapped[list] = mapped_column(JSON, default=list)
+    campos_valores: Mapped[dict | None] = mapped_column(JSON)  # campos livres do cliente: vão para a fatura (campos_nota.py)
 
     contrato: Mapped[Contrato] = relationship()
     itens: Mapped[list["RevisaoItem"]] = relationship(back_populates="revisao", cascade="all, delete-orphan",
@@ -563,6 +580,32 @@ class RevisaoItem(Base):
     def detalhe(self) -> str | None:
         """De onde veio o valor (regra por faixas)."""
         return (self.faixa or {}).get("texto")
+
+
+class RevisaoVersao(Base, Timestamped):
+    """Retrato da revisão a cada alteração salva (regras em `revisao_versoes.py`).
+
+    Versão 1 = "original" (o que veio de Itens a faturar); depois "edicao" (alterações seguidas do mesmo usuário em
+    poucos minutos ficam numa versão só), "restaurada" e, ao aprovar, a "aprovada" (ligada à fatura).
+    """
+
+    __tablename__ = "fat_revisao_versao"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    revisao_id: Mapped[int] = mapped_column(ForeignKey("fat_revisao.id", ondelete="CASCADE"), index=True)
+    numero: Mapped[int] = mapped_column(Integer)
+    tipo: Mapped[str] = mapped_column(String(15))  # original | edicao | restaurada | aprovada
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
+    usuario_nome: Mapped[str | None] = mapped_column(String(150))
+    resumo: Mapped[list] = mapped_column(JSON, default=list)  # o que mudou (uma linha por alteração)
+    itens: Mapped[list] = mapped_column(JSON, default=list)  # retrato completo dos itens
+    observacao: Mapped[str | None] = mapped_column(Text)
+    total: Mapped[Decimal] = mapped_column(Dinheiro, default=0)
+    qtd_itens: Mapped[int] = mapped_column(Integer, default=0)
+    fatura_id: Mapped[int | None] = mapped_column(ForeignKey("fatura.id"))
+    reconstruida: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+    __table_args__ = (UniqueConstraint("revisao_id", "numero", name="uq_fat_revisao_versao_numero"),)
 
 
 from app.modules.faturamento.tipos_caso import (  # noqa: E402, F401  (tabelas que acompanham o caso)

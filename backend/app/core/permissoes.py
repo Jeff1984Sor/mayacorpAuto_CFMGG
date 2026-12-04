@@ -210,6 +210,10 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("*", r"/faturamento/faturar$", "itens_faturar.faturar"),
     ("*", r"/faturamento/emitir-nfse$", "nfse_emissao.emitir"),
     ("*", r"/faturamento/faturas/\d+/cancelar$", "faturas.cancelar"),
+    ("*", r"/faturamento/faturas/\d+/cobranca$", "faturas.*e"),  # Fluxo › Alterar (propagar ao contrato: + contratos.editar)
+    ("*", r"/faturamento/faturas/\d+/campos-nota$", "faturas.*e"),  # campos livres da fatura (nº de autorização...)
+    ("*", r"/faturamento/clientes/\d+/campos-nota$", "clientes.*e"),  # quais campos o cliente pede na fatura/nota
+    ("*", r"/faturamento/clientes/\d+/regra-retencao$", "clientes.*e"),  # sem / com retenção / gross up do cliente
     ("*", r"/faturamento/fluxo$", "faturas.ver"),
     ("POST", r"/faturamento/revisoes/\d+/aprovar$", "revisoes.aprovar"),
     ("*", r"/faturamento/revisoes", "revisoes.*e"),

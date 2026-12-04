@@ -1,21 +1,25 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, FilePlus2, FileSignature, Pencil } from "lucide-react";
+import { ChevronRight, FilePlus2, FileSignature, Pencil, PencilLine } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { StatusBadge } from "@/components/mayacorp/status-badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { nomeEmissora, useEmissoras } from "@/hooks/use-nfse";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { garantirContratoDoCliente, lerContratoDoCliente } from "@/lib/contrato";
+import { nomeForma, textoVencimento } from "@/lib/cobranca";
+import { garantirContratoDoCliente, lerContratoDoCliente, useUsaContrato } from "@/lib/contrato";
 import { type ContratoOut, textoPagadores } from "@/lib/faturamento";
 import { data } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
+import { AlterarContratosLote } from "./contratos-lote";
 import { ContratoDialog } from "./dialogos";
 import { RegrasCobranca } from "./regras";
 
@@ -48,6 +52,9 @@ export function CobrancaDoCliente({ tomadorId, vazioTexto }: { tomadorId: number
     ["Quem paga", textoPagadores(c.pagadores) ?? "O próprio cliente"],
     ["Empresa emissora", emissora ? nomeEmissora(emissora) : "Padrão"],
     ["Tabela de preço", c.tabela_preco_nome ?? "Nenhuma"],
+    ["Vencimento", textoVencimento(c.vencimento_modo, c.vencimento_dia)],
+    ["Forma de pagamento", nomeForma(c.forma_pagamento) ?? "Não informada"],
+    ["Revisor", c.revisor_nome ?? "Quem enviar"],
   ];
   return (
     // o diálogo é um portal, mas o submit dele sobe pela árvore do React até o formulário do cliente
@@ -79,9 +86,23 @@ export function ContratosDoCliente({ tomadorId }: { tomadorId: number }) {
   const router = useRouter();
   const { pode } = useAuth();
   const podeEditar = pode("contratos.editar");
+  const usaContrato = useUsaContrato();
   const [novo, setNovo] = useState(false);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [lote, setLote] = useState(false);
   const q = useQuery({ queryKey: ["fat", "contratos", "cliente", tomadorId], queryFn: () => api.get<ContratoOut[]>("/faturamento/contratos", { tomador_id: tomadorId }) });
   const lista = q.data ?? [];
+  // alteração em lote: só com a figura do contrato (sem ela o cliente tem um contrato só, na aba Cobrança)
+  const emLote = podeEditar && usaContrato && lista.length > 1;
+  const marcados = lista.filter((c) => sel.has(c.id));
+  const todos = marcados.length > 0 && marcados.length === lista.length;
+  const marcar = (id: number, v: boolean) =>
+    setSel((s) => {
+      const n = new Set(s);
+      if (v) n.add(id);
+      else n.delete(id);
+      return n;
+    });
   return (
     // o diálogo é um portal, mas o submit dele sobe pela árvore do React até o formulário do cliente
     <div onSubmit={(e) => e.stopPropagation()}>
@@ -101,7 +122,23 @@ export function ContratosDoCliente({ tomadorId }: { tomadorId: number }) {
       ) : (
         <div className="space-y-3">
           {podeEditar && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {emLote && (
+                <label className="mr-auto flex items-center gap-2 pl-3 text-sm text-muted-foreground">
+                  <Checkbox
+                    checked={todos}
+                    indeterminate={marcados.length > 0 && !todos}
+                    onCheckedChange={(v) => setSel(v ? new Set(lista.map((c) => c.id)) : new Set())}
+                    aria-label="Selecionar todos os contratos"
+                  />
+                  {marcados.length ? `${marcados.length} selecionado(s)` : "Selecionar todos"}
+                </label>
+              )}
+              {emLote && marcados.length > 0 && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setLote(true)}>
+                  <PencilLine /> Alterar selecionados
+                </Button>
+              )}
               <Button type="button" size="sm" onClick={() => setNovo(true)}>
                 <FilePlus2 /> Novo contrato
               </Button>
@@ -109,13 +146,22 @@ export function ContratosDoCliente({ tomadorId }: { tomadorId: number }) {
           )}
           <ul className="divide-y rounded-xl border">
             {lista.map((c) => (
-              <li key={c.id}>
-                <Link href={`/faturamento/contratos/${c.id}`} className="flex items-center gap-3 px-3 py-2.5 transition hover:bg-accent/40">
+              <li key={c.id} className={cn("flex items-center", sel.has(c.id) && "bg-brand/5")}>
+                {emLote && (
+                  <span className="pl-3">
+                    <Checkbox checked={sel.has(c.id)} onCheckedChange={(v) => marcar(c.id, !!v)} aria-label={`Selecionar contrato #${c.numero}`} />
+                  </span>
+                )}
+                <Link href={`/faturamento/contratos/${c.id}`} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 transition hover:bg-accent/40">
                   <span className="font-mono text-xs text-muted-foreground">#{c.numero}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{c.nome}</span>
                     <span className="block text-xs text-muted-foreground">
                       {c.qtd_casos} caso(s) · {c.qtd_regras} regra(s){c.data_inicio && ` · desde ${data(c.data_inicio)}`}
+                      {c.vencimento_modo && ` · vence: ${textoVencimento(c.vencimento_modo, c.vencimento_dia).toLowerCase()}`}
+                      {c.forma_pagamento && ` · ${nomeForma(c.forma_pagamento)}`}
+                      {c.revisor_nome && ` · revisor: ${c.revisor_nome}`}
+                      {textoPagadores(c.pagadores) && ` · ${textoPagadores(c.pagadores)}`}
                     </span>
                   </span>
                   <StatusBadge status={c.ativo ? "ativo" : "descartado"} label={c.ativo ? "Ativo" : "Encerrado"} />
@@ -127,6 +173,16 @@ export function ContratosDoCliente({ tomadorId }: { tomadorId: number }) {
         </div>
       )}
       <ContratoDialog open={novo} onOpenChange={setNovo} tomadorId={tomadorId} onSalvo={(c) => router.push(`/faturamento/contratos/${c.id}`)} />
+      {emLote && (
+        <AlterarContratosLote
+          open={lote}
+          onOpenChange={setLote}
+          contratos={marcados}
+          tomadorId={tomadorId}
+          tomadorNome={lista[0]?.tomador_nome}
+          onFeito={() => setSel(new Set())}
+        />
+      )}
     </div>
   );
 }

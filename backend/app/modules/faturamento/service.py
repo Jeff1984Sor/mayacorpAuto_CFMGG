@@ -332,8 +332,9 @@ def _grupos(contrato: Contrato, sel: list[Pendente]) -> list[list[Pendente]]:
 
 def criar_faturas(db: Session, tenant_id: int, contrato: Contrato, sel: list[Pendente], tipo: TipoFatura, *,
                   dias_vencimento: int = 10, vencimento_na_emissao: bool = False,
-                  observacao: str | None = None) -> list[Fatura]:
-    """Faturas dos itens escolhidos, agrupadas como o cliente pediu (por contrato, por caso ou por cobrança)."""
+                  observacao: str | None = None, revisao: Revisao | None = None) -> list[Fatura]:
+    """Faturas dos itens escolhidos, agrupadas como o cliente pediu (por contrato, por caso ou por cobrança).
+    Pagadores, vencimento e forma de pagamento: os da revisão (mudados só nela) ou os do contrato."""
     sem_valor = [p for p in sel if p.aviso]
     if sem_valor:
         raise RegraFaturamento(f"Há itens sem valor definido: {sem_valor[0].aviso}. Ajuste a tabela de preço.")
@@ -348,7 +349,8 @@ def criar_faturas(db: Session, tenant_id: int, contrato: Contrato, sel: list[Pen
             absorvidas += faixas.absorver(db, grupo)
             continue
         criadas += _criar_faturas_grupo(db, tenant_id, contrato, grupo, tipo, dias_vencimento=dias_vencimento,
-                                        vencimento_na_emissao=vencimento_na_emissao, observacao=observacao)
+                                        vencimento_na_emissao=vencimento_na_emissao, observacao=observacao,
+                                        revisao=revisao)
     if not criadas and not absorvidas:
         raise RegraFaturamento("A fatura ficaria com valor zero.")
     return criadas
@@ -356,7 +358,7 @@ def criar_faturas(db: Session, tenant_id: int, contrato: Contrato, sel: list[Pen
 
 def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: list[Pendente], tipo: TipoFatura, *,
                          dias_vencimento: int = 10, vencimento_na_emissao: bool = False,
-                         observacao: str | None = None) -> list[Fatura]:
+                         observacao: str | None = None, revisao: Revisao | None = None) -> list[Fatura]:
     """Uma fatura por pagador do contrato. Na divisão, cada item sai com a cota do pagador.
 
     A primeira fatura da divisão é a que "segura" a cobrança (chave da parcela, horas e despesas); as demais
@@ -376,7 +378,9 @@ def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: l
         raise RegraFaturamento("Cadastre a empresa emissora antes de faturar.")
     if sum((p.valor for p in sel), Decimal(0)) <= 0:
         raise RegraFaturamento("A fatura ficaria com valor zero.")
-    cotas = contrato.cotas()
+    from app.modules.faturamento import contrato_cobranca
+
+    cotas = contrato_cobranca.cotas(contrato, revisao)
     rateio = uuid.uuid4().hex if len(cotas) > 1 else None
     partes = [_dividir(p.valor, [pct for _, pct in cotas]) for p in sel]
     if rateio:
@@ -385,6 +389,8 @@ def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: l
         o_que = "Contrato dividido" if usa_contrato(db, tenant_id) else "Cobrança dividida"
         observacao = "\n".join(x for x in (observacao, f"{o_que} entre pagadores: {divisao}.") if x)
     hoje = date.today()
+    vencimento = contrato_cobranca.calcular(hoje, *contrato_cobranca.regra(contrato, revisao),
+                                            padrao_dias=dias_vencimento, padrao_emissao=vencimento_na_emissao)
     criadas = []
     for n, (tomador_id, pct) in enumerate(cotas):
         principal = n == 0
@@ -397,7 +403,7 @@ def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: l
             tenant_id=tenant_id, emissora_id=emissora_id, nfse_id=None, tipo=tipo, origem="faturamento",
             contrato_id=contrato.id, tomador_id=tomador_id, rateio=rateio, ano=hoje.year,
             numero=faturas.proximo_numero(db, emissora_id, tipo), data_emissao=hoje,
-            data_vencimento=hoje if vencimento_na_emissao else hoje + timedelta(days=dias_vencimento),
+            data_vencimento=vencimento, forma_pagamento=contrato_cobranca.forma(contrato, revisao),
             descricao=_descricao(contrato, sel, tipo, pct if rateio else None, usa_contrato(db, tenant_id),
                                  texto_servico(db, tenant_id)),
             valor=valor, observacao=observacao,
@@ -419,6 +425,9 @@ def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: l
                 if not origem or origem.fatura_item_id:
                     raise RegraFaturamento(f"“{p.descricao[:60]}” já foi faturado ou excluído. Atualize a tela.")
                 origem.fatura_item_id = item.id
+        from app.modules.faturamento import retencao
+
+        retencao.aplicar(db, fat, contrato.tomador_id)  # regra de retenção; no gross up o valor sobe para o bruto
         db.flush()
         db.refresh(fat)
         faturas.salvar_pdf(db, fat, config_nfse(db, tenant_id))
@@ -456,15 +465,19 @@ def _escolhidos(db, tenant_id, aba, de, ate, chaves, cliente_ids, tipos) -> list
 # ---------------------------------------------------------------- revisão (pré-fatura)
 def enviar_revisao(db: Session, tenant_id: int, usuario: Usuario, *, aba: str, de: date, ate: date, chaves: list[str],
                    cliente_ids: list[int] | None = None, tipos: set[str] | None = None) -> list[Revisao]:
-    """Uma revisão por contrato; os itens ficam reservados até aprovar ou descartar."""
+    """Uma revisão por contrato; os itens ficam reservados até aprovar ou descartar. O responsável é o revisor do caso,
+    senão o do contrato, senão quem enviou."""
     from sqlalchemy import func
+
+    from app.modules.faturamento import contrato_cobranca
 
     criadas = []
     numero = db.scalar(select(func.max(Revisao.numero)).where(Revisao.tenant_id == tenant_id)) or 0
     for contrato, sel in _escolhidos(db, tenant_id, aba, de, ate, chaves, cliente_ids, tipos):
         numero += 1
         rev = Revisao(tenant_id=tenant_id, numero=numero, aba=aba, contrato_id=contrato.id, tomador_id=contrato.tomador_id,
-                      de=de, ate=ate, criado_por_id=usuario.id, responsavel_id=usuario.id, eventos=[])
+                      de=de, ate=ate, criado_por_id=usuario.id, eventos=[],
+                      responsavel_id=contrato_cobranca.revisor(db, contrato, {p.caso_id for p in sel if p.caso_id}, usuario.id))
         rev.itens = [_item_de(p) for p in sel]
         rev.evento(f"Enviada para revisão com {len(sel)} item(ns).", usuario.nome)
         db.add(rev)
@@ -647,13 +660,16 @@ def aprovar(db: Session, rev: Revisao, usuario: Usuario, *, dias_vencimento: int
     ativos = [i for i in rev.itens if not i.excluido]
     if not ativos:
         raise RegraFaturamento("Não sobrou nenhum item: descarte a revisão.")
+    from app.modules.faturamento import campos_nota
+
+    campos_nota.exigir_na_revisao(db, rev)  # campo livre obrigatório do cliente (ex.: nº de autorização)
     sel = [Pendente(chave=i.chave, tipo=i.tipo, contrato_id=rev.contrato_id, caso_id=i.caso_id, data=i.data,
                     descricao=i.descricao, valor=i.valor, regra_id=i.regra_id, competencia=i.competencia,
                     parcela=i.parcela, quantidade=i.quantidade, valor_unitario=i.valor_unitario,
                     profissional=i.profissional, origem_id=i.origem_id, faixa=i.faixa) for i in ativos]
     tipo = TipoFatura.despesas if rev.aba == "despesas" else TipoFatura.honorarios
     fats = criar_faturas(db, rev.tenant_id, rev.contrato, sel, tipo, dias_vencimento=dias_vencimento,
-                         vencimento_na_emissao=vencimento_na_emissao, observacao=rev.observacao)
+                         vencimento_na_emissao=vencimento_na_emissao, observacao=rev.observacao, revisao=rev)
     if not fats:  # só horas cobertas por um valor fixo de faixa já faturado: ficam ligadas àquela fatura
         ts = next(t for i in ativos if i.origem_id and (t := db.get(Timesheet, i.origem_id)) and t.fatura_item_id)
         item = db.get(FaturaItem, ts.fatura_item_id)
@@ -661,6 +677,7 @@ def aprovar(db: Session, rev: Revisao, usuario: Usuario, *, dias_vencimento: int
         rev.evento(f"Aprovada sem fatura nova: as horas já estavam cobertas pelo valor fixo da {item.fatura.codigo}.", usuario.nome)
         return fats
     rev.status, rev.fatura_id, rev.concluida_em = StatusRevisao.faturada, fats[0].id, date.today()
+    campos_nota.copiar_para_faturas(db, rev, fats)
     if len(fats) == 1:
         rev.evento(f"Aprovada: gerada a fatura {fats[0].codigo}.", usuario.nome)
     else:
@@ -844,6 +861,9 @@ def emitir_nfse(db: Session, tenant_id: int, usuario_id: int, faturas_ids: list[
     if len(emissoras) > 1:
         raise RegraFaturamento("Selecione faturas de uma única empresa emissora por vez.")
     emissora = db.get(Emissora, emissoras.pop())
+    from app.modules.faturamento import campos_nota
+
+    campos_nota.exigir_na_emissao(db, fats)  # campo livre obrigatório do cliente sem preencher
     assinatura = hashlib.sha256(f"faturas:{sorted(faturas_ids)}:{date.today()}".encode()).hexdigest()
     lote = Lote(tenant_id=tenant_id, numero=nfse.proximo_numero_lote(db, tenant_id), emissora_id=emissora.id,
                 usuario_id=usuario_id, arquivo_origem=f"{len(fats)} fatura(s) de honorários", hash_arquivo=assinatura,
@@ -863,11 +883,17 @@ def emitir_nfse(db: Session, tenant_id: int, usuario_id: int, faturas_ids: list[
                "codigo_municipio": MUNICIPIO_SP if t and nfse._normaliza(t.cidade) == "SAO PAULO" else None}
         numero = emissora.prox_rps
         emissora.prox_rps += 1
+        texto, corte = campos_nota.discriminacao(db, f)  # + campos do cliente, dentro do limite de tamanho
+        if corte:
+            lote.evento("validacao", f"{f.codigo}: {corte}")
         db.add(Rps(lote_id=lote.id, emissora_id=emissora.id, linha=i, tipo_rps="RPS", serie=emissora.serie_rps,
                    numero=numero, data_emissao=date.today(), situacao="T", tomador_id=t.id if t else None,
                    tomador_novo=False, cod_servico=emissora.cod_servico_padrao or "", aliquota=emissora.aliquota_iss,
-                   valor=f.total, deducoes=Decimal(0), iss=Decimal(0), iss_retido=False, discriminacao=discriminacao_nfse(db, f),
-                   dados_json={"tomador": tom, "fatura_id": f.id, "problemas_leitura": []}, status=StatusRps.ok,
+                   valor=f.total, deducoes=Decimal(0), iss=Decimal(0), iss_retido=False, discriminacao=texto,
+                   dados_json={"tomador": tom, "fatura_id": f.id, "problemas_leitura": [],
+                               **({"aviso_discriminacao": corte} if corte else {}),
+                               # fatura "sem retenção" (retencao.py): a pré-validação zera os tributos retidos
+                               **({"sem_retencao": True} if f.regra_retencao == "sem" else {})}, status=StatusRps.ok,
                    erros_json=[]))
     db.flush()
     db.refresh(lote)

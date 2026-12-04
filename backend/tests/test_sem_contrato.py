@@ -31,12 +31,12 @@ def _desligar(valor: bool) -> None:
 
 def test_sem_contrato_cada_cliente_tem_um_contrato_unico(cliente):  # noqa: F811
     c, h = cliente, _login(cliente)
-    assert c.get("/api/faturamento/config", headers=h).json() == {"usa_contrato": True}
+    assert c.get("/api/faturamento/config", headers=h).json()["usa_contrato"] is True
     tid = _tomador(c, h, "Cliente Só Com Casos", 70519911)
     assert c.get(f"/api/faturamento/clientes/{tid}/contrato", headers=h).json() is None
     _desligar(False)
     try:
-        assert c.get("/api/faturamento/config", headers=h).json() == {"usa_contrato": False}
+        assert c.get("/api/faturamento/config", headers=h).json()["usa_contrato"] is False
         # o contrato do cliente nasce na primeira vez e é sempre o mesmo
         c1 = c.post(f"/api/faturamento/clientes/{tid}/contrato", headers=h).json()
         c2 = c.post(f"/api/faturamento/clientes/{tid}/contrato", headers=h).json()
@@ -68,7 +68,7 @@ def test_nao_desliga_com_cliente_de_varios_contratos(cliente):  # noqa: F811
     with SessionLocal() as db:
         tenant_id = db.scalar(select(Tenant.id).order_by(Tenant.id).limit(1))
         assert "Cliente de Dois Contratos" in service.clientes_com_varios_contratos(db, tenant_id)
-    assert c.get("/api/faturamento/config", headers=h).json() == {"usa_contrato": True}
+    assert c.get("/api/faturamento/config", headers=h).json()["usa_contrato"] is True
 
 
 def test_texto_da_fatura_sem_o_nome_do_contrato():

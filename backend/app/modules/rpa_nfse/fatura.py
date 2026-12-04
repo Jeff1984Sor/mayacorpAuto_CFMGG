@@ -159,6 +159,8 @@ def retencoes_por_tributo(db: Session, fat: Fatura) -> dict[str, Decimal]:
 
     if fat.tipo == TipoFatura.despesas:
         return {}
+    if fat.regra_retencao == "sem" and not fat.nfse:  # regra "sem retenção" (faturamento/retencao.py)
+        return {}
     if fat.nfse and fat.nfse.rps:
         rps = fat.nfse.rps
         dados = rps.dados_json or {}
@@ -236,7 +238,13 @@ def pix_da_fatura(fat: Fatura) -> str | None:
 def salvar_pdf(db: Session, fat: Fatura, cfg: ConfigNfse) -> None:
     prefixo = "ND" if fat.tipo == TipoFatura.despesas else "NH"
     destino = service.pasta(fat.emissora_id, fat.data_emissao) / f"Fatura_{prefixo}{fat.numero:05d}.pdf"
-    destino.write_bytes(gerar_pdf(fat, db.get(Identidade, fat.tenant_id), cfg))
+    conteudo = gerar_pdf(fat, db.get(Identidade, fat.tenant_id), cfg)
+    if fat.tipo == TipoFatura.despesas and fat.id:  # ND leva os comprovantes das despesas no fim (anexos_nd.py)
+        from app.modules.rpa_nfse import anexos_nd
+
+        db.flush()
+        conteudo = anexos_nd.anexar_comprovantes(db, fat.id, conteudo)
+    destino.write_bytes(conteudo)
     fat.pdf_path = str(destino)
 
 
@@ -310,6 +318,31 @@ def _detalhes_dos_itens(fat: Fatura, itens: list) -> dict:
                 partes.append(c.titulo)
             out["casos"].append(" &nbsp;•&nbsp; ".join(partes))
     return out
+
+
+def _bloco_campos_do_cliente(fat: Fatura, estilo, largura, cor) -> list:
+    """Campos da fatura configurados no cliente (nº de autorização, caso, valor líquido...): "Rótulo: valor" num
+    quadro próprio (faturamento/campos_nota.py). Fatura da nota do arquivo (Lello) não tem."""
+    from html import escape
+
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
+    from sqlalchemy.orm import object_session
+
+    from app.modules.faturamento import campos_nota
+
+    db = object_session(fat)
+    if db is None or fat.origem != "faturamento":
+        return []
+    linhas = campos_nota.linhas(db, fat, "nh")
+    if not linhas:
+        return []
+    corpo = [[Paragraph(f"<b>{escape(r)}:</b> {escape(v)}", estilo)] for r, v in linhas]
+    t = Table(corpo, colWidths=[largura])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, cor), ("TOPPADDING", (0, 0), (-1, -1), 2),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 2), ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 6)]))
+    return [t, Spacer(1, 4 * mm)]
 
 
 def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
@@ -454,10 +487,15 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
         story += [t, Spacer(1, 3 * mm)]
         total_min = 0
 
+    story += _bloco_campos_do_cliente(fat, p_sm, LARG, DARK)
+
     # ---- totais (à direita: total de horas e TOTAL A PAGAR em destaque)
     tot = []
     if total_min:
         tot.append([Paragraph("Total de horas", p_sm_r), Paragraph(f"<b>{_hhmm(total_min)}</b>", p_sm_r)])
+    if fat.gross_up:  # gross up (faturamento/retencao.py): os itens são o líquido; o acréscimo leva ao bruto da nota
+        tot.append([Paragraph("Valores lançados (líquido)", p_sm_r), Paragraph(_brl(fat.valor - fat.gross_up), p_sm_r)])
+        tot.append([Paragraph("Tributos retidos (gross up)", p_sm_r), Paragraph(_brl(fat.gross_up), p_sm_r)])
     if fat.desconto or fat.juros:
         tot.append([Paragraph("Subtotal", p_sm_r), Paragraph(_brl(fat.valor), p_sm_r)])
     if fat.desconto:
@@ -492,6 +530,10 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
 
     # ---- dados para pagamento + PIX
     pag = [Paragraph("<b>Dados para pagamento</b>", p)]
+    if fat.forma_pagamento:  # a do contrato (ou a mudada só nesta fatura): faturamento/contrato_cobranca.py
+        from app.modules.faturamento.contrato_cobranca import FORMAS
+
+        pag.append(Paragraph(f"Forma de pagamento: <b>{FORMAS.get(fat.forma_pagamento, fat.forma_pagamento)}</b>", p_sm))
     if e.banco or e.conta:
         pag.append(Paragraph(" &nbsp;•&nbsp; ".join(x for x in [
             f"Banco: {e.banco}" if e.banco else "", f"Agência: {e.agencia}" if e.agencia else "",

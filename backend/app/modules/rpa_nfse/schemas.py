@@ -523,6 +523,9 @@ class FaturaOut(Schema):
     # retenções federais da nota (IR, PIS, COFINS, CSLL, INSS) e o que o cliente paga de fato
     retencoes: Decimal = Decimal(0)
     valor_liquido: Decimal | None = None
+    # regra de retenção da fatura (sem | com | gross_up; vazio = com) e, no gross up, o acréscimo já somado no valor
+    regra_retencao: str | None = None
+    gross_up: Decimal | None = None
     nfse_link: str | None = None  # link público da nota na Prefeitura
     status: StatusFatura
     situacao: str  # aberta | vencida | paga | cancelada

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { AreasAtuacao, CamposAdicionaisConfig } from "@/components/faturamento/config-ficha";
 import { ListasConfig } from "@/components/faturamento/listas-config";
+import { RegraRetencaoConfig } from "@/components/faturamento/regra-retencao";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { Field } from "@/components/mayacorp/form";
@@ -602,6 +603,7 @@ export default function ConfigFaturamentoPage() {
         <TabsTrigger value="campos">Campos adicionais</TabsTrigger>
         <TabsTrigger value="listas">Listas</TabsTrigger>
         <TabsTrigger value="contratos">Contratos</TabsTrigger>
+        <TabsTrigger value="impostos">Impostos</TabsTrigger>
       </TabsList>
       <TabsContent value="precos">
         <div className="grid gap-5 xl:grid-cols-[minmax(320px,400px)_minmax(0,1fr)] xl:items-start">
@@ -631,6 +633,11 @@ export default function ConfigFaturamentoPage() {
       <TabsContent value="contratos" className="max-w-3xl">
         <fieldset disabled={fat} className="min-w-0">
           <UsoDeContratos />
+        </fieldset>
+      </TabsContent>
+      <TabsContent value="impostos" className="max-w-5xl">
+        <fieldset disabled={fat} className="min-w-0">
+          <RegraRetencaoConfig />
         </fieldset>
       </TabsContent>
     </Tabs>

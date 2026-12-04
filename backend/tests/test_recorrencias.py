@@ -263,10 +263,10 @@ def test_recorrencias_antigas_viram_regras_de_cobranca(painel, mp, caplog):
     _conectar_mp(c, adm)
     # o banco do admin trabalha sem contratos (ligado sozinho no migrar); o dos escritórios não muda
     assert faturamento_admin.preparar()["sem_contratos"] is True
-    assert c.get("/api/faturamento/config", headers=adm).json() == {"usa_contrato": False}
+    assert c.get("/api/faturamento/config", headers=adm).json()["usa_contrato"] is False
     # e tem o emissor de NFS-e liberado (a nota da fatura sai pela tela do lote)
     assert "nfse_lote" in c.get("/api/auth/me", headers=adm).json()["robos"]
-    assert c.get("/api/faturamento/config", headers=_login(c)).json() == {"usa_contrato": True}
+    assert c.get("/api/faturamento/config", headers=_login(c)).json()["usa_contrato"] is True
 
     vida = _externo(c, adm, "Clínica Vida", documento="33000167000101", email_financeiro="fin@clinicavida.com.br")
     cid, tid = vida["id"], vida["tomador_id"]

@@ -169,8 +169,9 @@ def _pagadores_out(c: Contrato) -> list[PagadorOut]:
 def _contrato_out(ctx, c: Contrato) -> ContratoOut:
     campos = {k: getattr(c, k) for k in ContratoOut.model_fields if hasattr(Contrato, k) and k != "pagadores"}
     tabela = ctx.db.get(TabelaPreco, c.tabela_preco_id) if c.tabela_preco_id else None
+    revisor = ctx.db.get(Usuario, c.revisor_id) if c.revisor_id else None
     return ContratoOut(**campos, tomador_nome=c.tomador.nome if c.tomador else "", tabela_preco_nome=tabela.nome if tabela else None,
-                       pagadores=_pagadores_out(c), qtd_casos=len(c.casos), qtd_regras=len([r for r in c.regras if r.ativo]))
+                       revisor_nome=revisor.nome if revisor else None, pagadores=_pagadores_out(c), qtd_casos=len(c.casos), qtd_regras=len([r for r in c.regras if r.ativo]))
 
 
 @router.get("/contratos", response_model=list[ContratoOut])
@@ -203,6 +204,14 @@ def _validar_contrato(ctx, dados: ContratoIn):
         _get(ctx, Tomador, p.tomador_id, "Pagador")
     if dados.pagadores and sum(p.percentual for p in dados.pagadores) != 100:
         raise HTTPException(400, "A divisão entre os pagadores precisa somar 100%.")
+    from app.modules.faturamento import contrato_cobranca
+
+    try:
+        contrato_cobranca.validar_vencimento(dados.vencimento_modo, dados.vencimento_dia)
+    except contrato_cobranca.CobrancaInvalida as e:
+        raise HTTPException(400, str(e)) from e
+    if dados.revisor_id and not ((u := ctx.db.get(Usuario, dados.revisor_id)) and u.tenant_id == ctx.tenant_id):
+        raise HTTPException(400, "Revisor não encontrado.")
 
 
 def _salvar_pagadores(c: Contrato, dados: ContratoIn) -> None:
@@ -242,7 +251,9 @@ def ler_contrato(cid: int, ctx: Ctx):
 def alterar_contrato(cid: int, dados: ContratoIn, ctx: Operador):
     c = _get(ctx, Contrato, cid, "Contrato")
     _validar_contrato(ctx, dados)
-    for k, v in dados.model_dump(exclude={"pagadores"}).items():
+    # cobrança: só muda o que veio no pedido (telas e importações antigas não apagam)
+    cobranca = {"vencimento_modo", "vencimento_dia", "forma_pagamento", "revisor_id"} - dados.model_fields_set
+    for k, v in dados.model_dump(exclude={"pagadores", *cobranca}).items():
         setattr(c, k, v)
     _salvar_pagadores(c, dados)
     ctx.auditar("faturamento.contrato.alterar", "fat_contrato", c.id, descricao=f"#{c.numero} {c.nome}")
@@ -282,11 +293,16 @@ def excluir_contrato(cid: int, ctx: Admin):
 # ================================================================ com ou sem a figura do contrato
 class ConfigFaturamentoIO(BaseModel):
     usa_contrato: bool = True
+    # regra de retenção de impostos (retencao.py): sem | com | gross_up. Vazio no PUT = não muda
+    regra_retencao: str | None = Field(default=None, pattern="^(sem|com|gross_up)$")
 
 
 @router.get("/config", response_model=ConfigFaturamentoIO)
 def ler_config(ctx: Ctx):
-    return ConfigFaturamentoIO(usa_contrato=service.usa_contrato(ctx.db, ctx.tenant_id))
+    from app.modules.faturamento import retencao
+
+    return ConfigFaturamentoIO(usa_contrato=service.usa_contrato(ctx.db, ctx.tenant_id),
+                               regra_retencao=retencao.regra_do_escritorio(ctx.db, ctx.tenant_id))
 
 
 @router.put("/config", response_model=ConfigFaturamentoIO)
@@ -310,8 +326,16 @@ def salvar_config(dados: ConfigFaturamentoIO, ctx: Admin):
         ctx.auditar("faturamento.config.alterar", "fat_config", ctx.tenant_id,
                     descricao="Contratos: " + ("usa" if dados.usa_contrato else "não usa (só cliente e caso)"),
                     antes={"usa_contrato": antes}, depois={"usa_contrato": dados.usa_contrato})
+    from app.modules.faturamento import retencao
+
+    regra_antes = cfg.regra_retencao or retencao.PADRAO
+    if dados.regra_retencao and dados.regra_retencao != regra_antes:
+        cfg.regra_retencao = dados.regra_retencao
+        ctx.auditar("faturamento.config.retencao", "fat_config", ctx.tenant_id,
+                    descricao=f"Regra de retenção: {retencao.ROTULOS[dados.regra_retencao]}",
+                    antes={"regra_retencao": regra_antes}, depois={"regra_retencao": dados.regra_retencao})
     ctx.db.commit()
-    return dados
+    return ConfigFaturamentoIO(usa_contrato=cfg.usa_contrato, regra_retencao=cfg.regra_retencao or retencao.PADRAO)
 
 
 @router.get("/clientes/{tid}/contrato", response_model=ContratoOut | None)

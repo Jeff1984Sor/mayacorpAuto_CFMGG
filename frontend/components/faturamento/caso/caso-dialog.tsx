@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { CamposAdicionaisForm, camposDaArea, useAreas, useCampos } from "@/components/faturamento/campos-adicionais";
 import { PreencherCasoDialog } from "@/components/faturamento/caso-ia";
 import { type ClienteEscolhido, ClientesMulti } from "@/components/faturamento/clientes-multi";
+import { RevisorSelect } from "@/components/faturamento/cobranca-campos";
 import { camposParaForm, casoParaIn, normalizarCampos, TabelaPrecoSelect, useProfissionais, vazioCaso } from "@/components/faturamento/dialogos";
 import { renderTitulo, useModeloCaso } from "@/components/faturamento/titulo-caso";
 import { IaButton } from "@/components/ia/ia-button";
@@ -203,6 +204,7 @@ export function CasoDialog({
       tipo_vinculo: caso.tipo_vinculo ?? null,
       sigiloso: !!caso.sigiloso,
       observacoes: caso.observacoes ?? null,
+      revisor_id: caso.revisor_id ?? null,
     });
     setTipoCaso(caso.tipo_caso);
     setPaiRotulo(caso.caso_pai_titulo);
@@ -536,6 +538,9 @@ export function CasoDialog({
                             </option>
                           ))}
                         </NativeSelect>
+                      </Field>
+                      <Field label="Revisor da fatura" htmlFor="caso-revisor" className="sm:col-span-2" dica="Vazio = o do contrato.">
+                        <RevisorSelect id="caso-revisor" valor={f.revisor_id ?? null} onChange={(v) => set("revisor_id", v)} vazio="O do contrato" />
                       </Field>
                       <Field label="Situação" htmlFor="caso-status" className="sm:col-span-2">
                         <NativeSelect id="caso-status" value={f.status} onChange={(e) => set("status", e.target.value as CasoIn["status"])}>

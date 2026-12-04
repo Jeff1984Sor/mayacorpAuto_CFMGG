@@ -9,7 +9,7 @@ from sqlalchemy import false, select
 from app.core.deps import Ctx, Operador
 from app.core.models import Usuario
 from app.core.schemas import Mensagem
-from app.modules.faturamento import service
+from app.modules.faturamento import revisao_versoes, service
 from app.modules.faturamento.models import Caso, Revisao, RevisaoItem, StatusRevisao
 from app.modules.faturamento.schemas import (
     DescartarIn,
@@ -81,7 +81,15 @@ def _out(ctx, r: Revisao) -> RevisaoOut:
              for c in ctx.db.scalars(select(Caso).where(Caso.contrato_id == r.contrato_id).order_by(Caso.numero))]
     return RevisaoOut(**_resumo(ctx, r), observacao=r.observacao, nota_interna=r.nota_interna, responsavel_id=r.responsavel_id,
                       ia_analise=r.ia_analise, eventos=list(reversed(r.eventos or [])), itens=itens, casos=casos,
-                      total_horas=sum((i.quantidade or 0 for i in r.itens if i.tipo == "hora" and not i.excluido), Decimal(0)))
+                      total_horas=sum((i.quantidade or 0 for i in r.itens if i.tipo == "hora" and not i.excluido), Decimal(0)),
+                      retencao=_retencao(ctx, r))
+
+
+def _retencao(ctx, r: Revisao) -> dict | None:
+    """Prévia da regra de retenção (bruto, tributos retidos e líquido) da fatura que a revisão vai gerar."""
+    from app.modules.faturamento import retencao
+
+    return retencao.resumo_da_revisao(ctx.db, r) if r.status == StatusRevisao.em_revisao else None
 
 
 def _cfg(ctx):
@@ -101,6 +109,7 @@ def enviar_para_revisao(dados: EnviarRevisaoIn, ctx: Operador):
     except service.RegraFaturamento as e:
         _falha(ctx, e)
     for r in revs:
+        revisao_versoes.original(ctx.db, r, ctx.usuario)
         ctx.auditar("faturamento.revisao.criar", "fat_revisao", r.id, descricao=f"Revisão #{r.numero} ({len(r.itens)} itens)")
     ctx.db.commit()
     return [_resumo(ctx, r) for r in revs]
@@ -130,6 +139,7 @@ def alterar(rid: int, dados: RevisaoPatch, ctx: Operador):
     r = _aberta(_rev(ctx, rid))
     for k, v in dados.model_dump(exclude_unset=True).items():
         setattr(r, k, v)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, "Observação da fatura alterada.")
     ctx.db.commit()
     return _out(ctx, r)
 
@@ -152,6 +162,7 @@ def incluir(rid: int, dados: IncluirIn, ctx: Operador):
     r = _aberta(_rev(ctx, rid))
     n = service.incluir_na_revisao(ctx.db, r, dados.chaves)
     r.evento(f"{n} item(ns) incluído(s).", ctx.usuario.nome)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, f"{n} item(ns) incluído(s).")
     ctx.db.commit()
     return _out(ctx, r)
 
@@ -168,6 +179,7 @@ def adicionar_horas(rid: int, dados: RevisaoHorasIn, ctx: Operador):
     except service.RegraFaturamento as e:
         _falha(ctx, e)
     r.evento(f"Horas incluídas: {item.quantidade} h de {u.nome} — {dados.descricao[:60]}", ctx.usuario.nome)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, r.eventos[-1]["texto"])
     ctx.db.commit()
     return _out(ctx, r)
 
@@ -181,6 +193,7 @@ def adicionar_lancamento(rid: int, dados: RevisaoLancamentoIn, ctx: Operador):
     except service.RegraFaturamento as e:
         _falha(ctx, e)
     r.evento(f"Lançamento incluído: {dados.descricao[:60]} ({dados.valor})", ctx.usuario.nome)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, r.eventos[-1]["texto"])
     ctx.db.commit()
     return _out(ctx, r)
 
@@ -192,6 +205,7 @@ def alterar_item(rid: int, iid: int, dados: RevisaoItemPatch, ctx: Operador):
     service.alterar_item(ctx.db, item, **dados.model_dump(exclude_unset=True))
     acao = ("excluído" if item.excluido else "restaurado") if dados.excluido is not None else "editado"
     r.evento(f"Item {acao}: {antes}" + (f" → {item.valor}" if dados.valor is not None or dados.quantidade else ""), ctx.usuario.nome)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, r.eventos[-1]["texto"])
     ctx.db.commit()
     return _out(ctx, r)
 
@@ -203,6 +217,7 @@ def remover_item(rid: int, iid: int, ctx: Operador, apagar_lancamento: bool = Fa
     service.remover_item(ctx.db, item, apagar_lancamento)
     r.evento(("Lançamento apagado do caso: " if apagar_lancamento and item.tipo in ("hora", "despesa") else "Item retirado: ")
              + texto, ctx.usuario.nome)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, r.eventos[-1]["texto"])
     ctx.db.commit()
     ctx.db.refresh(r)
     return _out(ctx, r)
@@ -236,6 +251,7 @@ def aplicar_sugestoes(rid: int, body: dict, ctx: Operador):
             n += 1
     r.ia_analise = {**r.ia_analise, "sugestoes": [s for s in sugestoes if escolhidos and s["item_id"] not in escolhidos]}
     r.evento(f"{n} sugestão(ões) da IA aplicada(s).", ctx.usuario.nome)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, r.eventos[-1]["texto"])
     ctx.db.commit()
     return _out(ctx, r)
 
@@ -247,6 +263,7 @@ def aprovar(rid: int, ctx: Operador):
         fats = service.aprovar(ctx.db, r, ctx.usuario, **_cfg(ctx))
     except service.RegraFaturamento as e:
         _falha(ctx, e)
+    revisao_versoes.registrar(ctx.db, r, ctx.usuario, r.eventos[-1]["texto"], tipo="aprovada", fatura_id=r.fatura_id)
     ctx.auditar("faturamento.revisao.aprovar", "fat_revisao", r.id,
                 descricao=f"Revisão #{r.numero} → {', '.join(f.codigo for f in fats) or 'sem fatura nova'}")
     ctx.db.commit()
@@ -314,6 +331,9 @@ def fluxo(ctx: Ctx, de: date | None = None, ate: date | None = None, tomador_id:
         q = q.where(Fatura.tipo == TipoFatura(tipo))
     lista_faturas = list(ctx.db.scalars(q.order_by(Fatura.data_vencimento)))
     casos = faturas_nfse.casos_das_faturas(ctx.db, [f.id for f in lista_faturas])
+    revisao_da_fatura = {fid: (rid, num) for fid, rid, num in ctx.db.execute(
+        select(Revisao.fatura_id, Revisao.id, Revisao.numero).where(
+            Revisao.tenant_id == ctx.tenant_id, Revisao.fatura_id.in_([f.id for f in lista_faturas])))} if lista_faturas else {}
     for f in lista_faturas:
         card = {"tipo": "fatura", "id": f.id, "titulo": f.codigo, "cliente": f.tomador.nome if f.tomador else "",
                 "contrato": None, "caso": casos.get(f.id), "valor": f.total, "valor_liquido": faturas_nfse.valor_a_pagar(ctx.db, f),
@@ -322,6 +342,8 @@ def fluxo(ctx: Ctx, de: date | None = None, ate: date | None = None, tomador_id:
                 "nfse_link": faturas_nfse.link_da_nota(f),
                 "nfse_id": f.nfse_id, "nfse_cancelada": bool(f.nfse and f.nfse.status.value == "cancelada"),
                 "origem": f.origem, "pago_em": f.pago_em}
+        if f.id in revisao_da_fatura:  # link para o histórico de versões da revisão que gerou a fatura
+            card["revisao_id"], card["revisao_numero"] = revisao_da_fatura[f.id]
         if f.contrato_id:
             from app.modules.faturamento.models import Contrato
 

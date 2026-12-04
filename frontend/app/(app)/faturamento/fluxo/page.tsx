@@ -13,6 +13,7 @@ import { ClientesMulti, type ClienteEscolhido } from "@/components/faturamento/c
 import { FiltroDocumento, type TipoDocumento } from "@/components/faturamento/filtro-documento";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
 import { AcoesFatura } from "@/components/faturamento/acoes-fatura";
+import { AlterarCobranca } from "@/components/faturamento/alterar-cobranca";
 import { BaixaRecebimentosLote, type FaturaParaBaixa } from "@/components/faturamento/baixa-lote";
 import { IaBadge } from "@/components/faturamento/ia-score";
 import { AnimatedNumber } from "@/components/mayacorp/animated-number";
@@ -283,6 +284,16 @@ export default function FluxoPage() {
                         </Pill>
                         <Mono>{l.titulo}</Mono>
                         {l.nfse_numero && <p className="mt-0.5 text-[11px] text-muted-foreground num">NFS-e {l.nfse_numero}</p>}
+                        {l.revisao_id ? (
+                          <Link
+                            href={`/faturamento/revisoes/${l.revisao_id}?versoes=1`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-0.5 block text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                            title="Ver a original e as edições da revisão"
+                          >
+                            Revisão #{l.revisao_numero} · versões
+                          </Link>
+                        ) : null}
                         {l.nfse_numero && l.nfse_id ? (
                           <div className="-ml-1.5">
                             <AcoesNfse nfseId={l.nfse_id} numero={l.nfse_numero} link={l.nfse_link} />
@@ -318,6 +329,7 @@ export default function FluxoPage() {
                       </td>
                       <td className="px-3 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-2">
+                        {l.status !== "pagas" && <AlterarCobranca tipo={l.tipo === "revisao" ? "revisao" : "fatura"} id={l.id} titulo={l.titulo} />}
                         <AcoesFatura f={l} pago={l.status === "pagas"} />
                         {podeEmitir ? (
                           <Button size="xs" onClick={() => emitir.mutate([l.id])} disabled={emitir.isPending}>
