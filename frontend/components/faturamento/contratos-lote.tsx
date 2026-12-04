@@ -156,8 +156,12 @@ export function AlterarContratosLote({
       }}
     >
       <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">
-          {contratos.map((c) => `#${c.numero} ${c.nome}`).join(" · ")}
+        <p className="line-clamp-2 text-xs text-muted-foreground" title={contratos.map((c) => `#${c.numero} ${c.nome}`).join(" · ")}>
+          {contratos
+            .slice(0, 6)
+            .map((c) => `#${c.numero} ${c.nome}`)
+            .join(" · ")}
+          {contratos.length > 6 && ` · e mais ${contratos.length - 6}`}
         </p>
         <Linha campo="pagadores" ligado={lig.has("pagadores")} onLigar={ligar("pagadores")}>
           <PagadoresCampo tomadorId={tomadorId} nomes={nomes} valor={pagadores} onChange={setPagadores} />
