@@ -391,6 +391,58 @@ export interface DespesaOut {
   lancado_por: string | null;
   faturado: boolean;
   fatura_codigo: string | null;
+  /** conta a pagar ligada (encaminhada para Contas a pagar); o faturamento não muda */
+  conta_pagar: DespesaContaOut | null;
+  /** resultado da sincronização com a conta a pagar (só na resposta da edição) */
+  aviso?: string | null;
+  /** pedido de reembolso (o profissional pagou do próprio bolso): pendente | aprovado | pago | recusado | cancelado */
+  reembolso_situacao: string | null;
+  reembolso_usuario_id: number | null;
+  reembolso_usuario_nome: string | null;
+  reembolso_motivo: string | null;
+}
+
+export interface DespesaContaOut {
+  id: number;
+  /** pendente | atrasado | pago */
+  status: string;
+  valor: Decimal;
+  data_vencimento: string;
+  data_pagamento: string | null;
+}
+
+/** Encaminhar a despesa para Contas a pagar (vazio/null = o padrão de cada despesa). */
+export interface EncaminharContaIn {
+  fornecedor_id?: number | null;
+  funcionario_id?: number | null;
+  reembolsar_quem_lancou?: boolean;
+  favorecido?: string | null;
+  data_vencimento?: string | null;
+  categoria_id?: number | null;
+  subcategoria_id?: number | null;
+  conta_bancaria_id?: number | null;
+  forma_pagamento?: string | null;
+  documento?: string | null;
+  observacao?: string | null;
+  ja_paga?: boolean;
+  data_pagamento?: string | null;
+  conta_pagamento_id?: number | null;
+}
+
+export interface OpcoesContaPagar {
+  categorias: { id: number; nome: string; subcategorias: { id: number; nome: string }[] }[];
+  fornecedores: { id: number; nome: string; cpf_cnpj: string | null }[];
+  contas_bancarias: { id: number; nome: string }[];
+  profissionais: { id: number; nome: string }[];
+  categoria_reembolsavel_id: number;
+  categoria_nao_reembolsavel_id: number;
+  pode_pagar: boolean;
+}
+
+export interface EncaminharLoteOut {
+  mensagem: string;
+  criadas: { despesa_id: number; conta_pagar_id: number }[];
+  falhas: { despesa_id: number; descricao: string; motivo: string }[];
 }
 
 export interface ItemPendente {

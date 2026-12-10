@@ -14,6 +14,7 @@ from app.core import tenancy
 from app.core.deps import Admin, Ctx, Operador
 from app.core.models import Usuario
 from app.core.schemas import Mensagem
+from app.modules.faturamento import despesa_conta
 from app.modules.financas import impostos, planilhas, relatorios, service
 from app.modules.financas.models import (
     CategoriaFinanceira,
@@ -40,6 +41,7 @@ from app.modules.financas.schemas import (
     ContaPagarIn,
     ContaPagarOut,
     ContasPagarListaOut,
+    DespesaDaContaOut,
     EstornoIn,
     ExcluirContaIn,
     ExtratoOut,
@@ -636,6 +638,7 @@ def _cp_out(ctx, c: ContaPagar) -> ContaPagarOut:
         "conta_bancaria_nome": c.conta_bancaria.nome if c.conta_bancaria else None, "status": c.status,
         "dias_atraso": (hoje - c.data_vencimento).days if c.status == "atrasado" else 0,
         "tem_anexo": bool(c.anexo_path), "tem_comprovante": bool(c.comprovante_path),
+        "despesas": [DespesaDaContaOut(**d) for d in despesa_conta.despesas_da_conta(ctx.db, c.id)],
         "rateio": [RateioOut(categoria_id=r.categoria_id, categoria_nome=r.categoria.nome, subcategoria_id=r.subcategoria_id,
                              subcategoria_nome=r.subcategoria.nome if r.subcategoria else None, valor=r.valor, percentual=r.percentual)
                    for r in c.rateio]})
@@ -868,11 +871,15 @@ def alterar_conta_pagar(cid: int, dados: ContaPagarEdicaoIn, ctx: Operador):
 def excluir_conta_pagar(cid: int, ctx: Operador, escopo: str = Query("ocorrencia", pattern="^(ocorrencia|serie)$")):
     c = _get(ctx, ContaPagar, cid, "Conta")
     texto = f"{c.descricao} {c.valor}"
+    despesas = despesa_conta.despesas_da_conta(ctx.db, c.id)
     try:
         n = service.excluir_conta(ctx.db, c, ExcluirContaIn(escopo=escopo).escopo)
     except service.RegraFinanceiro as e:
         _falha(ctx, e)
     ctx.auditar("financeiro.conta_pagar.excluir", "fin_conta_pagar", cid, descricao=f"{texto} ({n} conta(s))")
+    for d in despesas:  # a despesa do caso fica para o faturamento, só sem a ligação (reembolso: volta a "aprovado sem conta")
+        ctx.auditar("faturamento.despesa.desvincular", "fat_despesa", d["despesa_id"],
+                    descricao=f"Conta a pagar #{cid} excluída no Financeiro")
     ctx.db.commit()
     return Mensagem(mensagem="Conta excluída." if n == 1 else f"{n} contas da série excluídas.")
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Briefcase, Clock, EyeOff, Lock, Paperclip, Pencil, Plus, Receipt, Sparkles, Timer, Trash2, Upload, UsersRound, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Briefcase, CalendarClock, Clock, EyeOff, Lock, Paperclip, Pencil, Plus, Receipt, Sparkles, Timer, Trash2, Upload, UsersRound, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -15,7 +15,9 @@ import { CasoDialog } from "@/components/faturamento/caso/caso-dialog";
 import { PartesCaso, usePartesDoTribunal } from "@/components/faturamento/caso/partes";
 import { casoParaIn, normalizarCampos, useProfissionais } from "@/components/faturamento/dialogos";
 import { AreaBadge, DetalhesCaso } from "@/components/faturamento/ficha-caso";
+import { EncaminharDialog, SeloContaPagar, usePodeEncaminhar } from "@/components/faturamento/despesa-conta-pagar";
 import { DespesaDialog, LancarRecibosDialog } from "@/components/faturamento/despesas-ia";
+import { SeloReembolso } from "@/components/reembolsos/comum";
 import { EnriquecerIA, erroHoras, HorasInput, minutosDe } from "@/components/faturamento/horas-input";
 import { AvisoPeriodo, useDataFechada } from "@/components/faturamento/periodo-aberto";
 import { TarefasCaso } from "@/components/faturamento/tarefas";
@@ -27,6 +29,7 @@ import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
 import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -310,18 +313,23 @@ function Despesas({ caso }: { caso: CasoOut }) {
   const qc = useQueryClient();
   const { pode } = useAuth();
   const podeEditar = pode("casos.editar");
+  const podeEncaminhar = usePodeEncaminhar();
   const q = useQuery({ queryKey: ["fat", "despesas", caso.id], queryFn: () => api.get<DespesaOut[]>(`/faturamento/casos/${caso.id}/despesas`) });
   const [dlg, setDlg] = useState<{ d: DespesaOut | null } | null>(null);
   const [lote, setLote] = useState(false);
   const [excluir, setExcluir] = useState<DespesaOut | null>(null);
+  const [excluirConta, setExcluirConta] = useState(false);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [encaminhar, setEncaminhar] = useState<DespesaOut[]>([]);
   const upRef = useRef<HTMLInputElement>(null);
   const [upPara, setUpPara] = useState<number | null>(null);
   const remover = useMutation({
-    mutationFn: (id: number) => api.del(`/faturamento/despesas/${id}`),
-    onSuccess: () => {
-      toast.success("Despesa excluída");
+    mutationFn: ({ id, conta }: { id: number; conta: boolean }) => api.del<{ mensagem: string }>(`/faturamento/despesas/${id}${conta ? "?excluir_conta=true" : ""}`),
+    onSuccess: (r) => {
+      toast.success(r?.mensagem ?? "Despesa excluída");
       setExcluir(null);
       qc.invalidateQueries({ queryKey: ["fat"] });
+      qc.invalidateQueries({ queryKey: ["fin"] });
     },
   });
   const enviar = useMutation({
@@ -337,6 +345,17 @@ function Despesas({ caso }: { caso: CasoOut }) {
   });
   const lista = q.data ?? [];
   const pend = lista.filter((d) => d.reembolsavel && !d.faturado).reduce((a, d) => a + toNum(d.valor), 0);
+  // só as despesas sem conta podem ser encaminhadas (uma despesa → no máximo uma conta a pagar)
+  // pedido de reembolso não é encaminhado: a conta nasce quando um administrador aprova (Financeiro › Reembolsos)
+  const encaminhaveis = lista.filter((d) => !d.conta_pagar && !d.reembolso_situacao);
+  const selecionadas = encaminhaveis.filter((d) => sel.has(d.id));
+  const marcar = (id: number, v: boolean) =>
+    setSel((s) => {
+      const n = new Set(s);
+      if (v) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   return (
     <div className="space-y-4">
@@ -383,8 +402,13 @@ function Despesas({ caso }: { caso: CasoOut }) {
             <span>
               A reembolsar <strong className="font-mono text-warning-ink">{moeda(pend)}</strong>
             </span>
+            {podeEncaminhar && selecionadas.length > 0 && (
+              <Button size="sm" variant="outline" className="ml-auto" onClick={() => setEncaminhar(selecionadas)}>
+                <CalendarClock /> Encaminhar {selecionadas.length} para Contas a pagar
+              </Button>
+            )}
             {podeEditar && (
-              <Button size="sm" variant="outline" className="ml-auto" onClick={() => setLote(true)}>
+              <Button size="sm" variant="outline" className={cn(!(podeEncaminhar && selecionadas.length > 0) && "ml-auto")} onClick={() => setLote(true)}>
                 <Sparkles /> Lançar recibos em lote
               </Button>
             )}
@@ -398,6 +422,16 @@ function Despesas({ caso }: { caso: CasoOut }) {
             <table className="w-full min-w-[720px] text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
+                  {podeEncaminhar && (
+                    <th className="w-8 pl-4">
+                      <Checkbox
+                        checked={encaminhaveis.length > 0 && selecionadas.length === encaminhaveis.length}
+                        disabled={encaminhaveis.length === 0}
+                        onCheckedChange={(v) => setSel(v ? new Set(encaminhaveis.map((d) => d.id)) : new Set())}
+                        aria-label="Selecionar as despesas sem conta a pagar"
+                      />
+                    </th>
+                  )}
                   <th className="px-4 py-2.5 font-medium">Data</th>
                   <th className="px-3 py-2.5 font-medium">Tipo</th>
                   <th className="px-3 py-2.5 font-medium">Descrição</th>
@@ -410,6 +444,11 @@ function Despesas({ caso }: { caso: CasoOut }) {
               <tbody className="divide-y">
                 {lista.map((d) => (
                   <tr key={d.id} className={cn(d.faturado && "bg-muted/20")}>
+                    {podeEncaminhar && (
+                      <td className="pl-4">
+                        {!d.conta_pagar && !d.reembolso_situacao && <Checkbox checked={sel.has(d.id)} onCheckedChange={(v) => marcar(d.id, !!v)} aria-label={`Selecionar ${d.descricao}`} />}
+                      </td>
+                    )}
                     <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{data(d.data)}</td>
                     <td className="px-3 py-3">{ROTULO_DESPESA[d.tipo]}</td>
                     <td className="max-w-sm px-3 py-3">
@@ -439,19 +478,38 @@ function Despesas({ caso }: { caso: CasoOut }) {
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      {d.faturado ? <Travado codigo={d.fatura_codigo} /> : d.reembolsavel ? <Pill tom="warning">a reembolsar</Pill> : <Pill tom="neutral">do escritório</Pill>}
+                      <div className="flex flex-col items-start gap-1">
+                        {d.faturado ? <Travado codigo={d.fatura_codigo} /> : d.reembolsavel ? <Pill tom="warning">a reembolsar</Pill> : <Pill tom="neutral">do escritório</Pill>}
+                        {d.reembolso_situacao && <SeloReembolso situacao={d.reembolso_situacao} nome={d.reembolso_usuario_nome} />}
+                        {d.conta_pagar && <SeloContaPagar conta={d.conta_pagar} />}
+                      </div>
                     </td>
                     <td className="px-3 py-3">
+                      <div className="flex justify-end gap-0.5">
+                        {podeEncaminhar && !d.conta_pagar && !d.reembolso_situacao && (
+                          <Button variant="ghost" size="icon-sm" aria-label="Encaminhar para Contas a pagar" title="Encaminhar para Contas a pagar" onClick={() => setEncaminhar([d])}>
+                            <CalendarClock />
+                          </Button>
+                        )}
                       {podeEditar && !d.faturado && (
-                        <div className="flex justify-end gap-0.5">
+                        <>
                           <Button variant="ghost" size="icon-sm" aria-label="Editar despesa" onClick={() => setDlg({ d })}>
                             <Pencil />
                           </Button>
-                          <Button variant="ghost" size="icon-sm" aria-label="Excluir despesa" onClick={() => setExcluir(d)}>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Excluir despesa"
+                            onClick={() => {
+                              setExcluirConta(false);
+                              setExcluir(d);
+                            }}
+                          >
                             <Trash2 />
                           </Button>
-                        </div>
+                        </>
                       )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -462,16 +520,37 @@ function Despesas({ caso }: { caso: CasoOut }) {
       )}
       <DespesaDialog open={!!dlg} onOpenChange={(o) => !o && setDlg(null)} casoId={caso.id} despesa={dlg?.d ?? null} />
       <LancarRecibosDialog open={lote} onOpenChange={setLote} casoId={caso.id} />
+      <EncaminharDialog despesas={encaminhar} onClose={() => setEncaminhar([])} onFeito={() => setSel(new Set())} />
       <ConfirmDialog
         open={!!excluir}
         onOpenChange={(o) => !o && setExcluir(null)}
         titulo="Excluir esta despesa?"
-        descricao={excluir ? `${excluir.descricao} · ${moeda(excluir.valor)}` : ""}
+        descricao={
+          excluir
+            ? `${excluir.descricao} · ${moeda(excluir.valor)}` +
+              (excluir.conta_pagar?.status === "pago" ? `. A conta a pagar #${excluir.conta_pagar.id} já foi paga e continua no Financeiro.` : "")
+            : ""
+        }
         confirmar="Excluir"
         destrutivo
         carregando={remover.isPending}
-        onConfirm={() => excluir && remover.mutate(excluir.id)}
-      />
+        onConfirm={() => excluir && remover.mutate({ id: excluir.id, conta: excluirConta })}
+      >
+        {excluir?.conta_pagar && excluir.conta_pagar.status !== "pago" && (
+          <label className="flex items-start gap-2 rounded-xl border p-3 text-sm">
+            <Switch
+              checked={excluirConta}
+              onCheckedChange={setExcluirConta}
+              disabled={!pode("contas_pagar.excluir")}
+              aria-label="Excluir também a conta a pagar"
+            />
+            <span>
+              Excluir também a conta a pagar #{excluir.conta_pagar.id} (em aberto)
+              <span className="block text-xs text-muted-foreground">Sem marcar, a conta continua no Financeiro, sem a ligação com a despesa.</span>
+            </span>
+          </label>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

@@ -20,6 +20,7 @@ from app.modules.faturamento.models import (
     TipoTarefa,
 )
 from app.modules.faturamento.tipos_caso import TipoDeCaso, TipoVinculo
+from app.modules.financas.models import FormaPagamento
 
 
 # ---------- funcionários e tabelas de preço (cargo × valor/hora)
@@ -626,12 +627,62 @@ class TimesheetOut(Schema):
     fatura_codigo: str | None = None
 
 
+class EncaminharContaIn(BaseModel):
+    """Encaminhar a despesa do caso para Contas a pagar (despesa_conta.py). Vazio = o padrão de cada despesa."""
+
+    fornecedor_id: int | None = None
+    funcionario_id: int | None = None  # reembolsar um profissional
+    reembolsar_quem_lancou: bool = False  # o favorecido de cada despesa é quem a lançou (lote)
+    favorecido: str | None = Field(default=None, max_length=200)  # texto livre
+    data_vencimento: date | None = None  # vazio = data da despesa
+    categoria_id: int | None = None  # vazio = categoria sugerida (reembolsável ou não)
+    subcategoria_id: int | None = None
+    conta_bancaria_id: int | None = None  # conta preferida para pagar
+    forma_pagamento: FormaPagamento | None = None
+    documento: str | None = Field(default=None, max_length=80)
+    observacao: str | None = None
+    ja_paga: bool = False  # já dá a baixa (exige contas_pagar.pagar)
+    data_pagamento: date | None = None  # vazio = data da despesa
+    conta_pagamento_id: int | None = None  # conta bancária do pagamento (vazio = a preferida)
+
+
 class DespesaIn(BaseModel):
     data: date
     tipo: TipoDespesa = TipoDespesa.outros
     descricao: str = Field(min_length=2, max_length=300)
     valor: Decimal = Field(gt=0)
     reembolsavel: bool = True
+    conta_pagar: EncaminharContaIn | None = None  # só na criação: já encaminha para Contas a pagar
+    atualizar_conta: bool = False  # na edição: leva valor/data/descrição para a conta a pagar em aberto
+    reembolso: bool = False  # pedido de reembolso: o profissional pagou do próprio bolso (reembolsos.py)
+    reembolso_usuario_id: int | None = None  # quem pagou (vazio = quem está lançando)
+
+
+class DespesaContaOut(BaseModel):
+    """A conta a pagar ligada à despesa (selo "No contas a pagar")."""
+
+    id: int
+    status: str  # pendente | atrasado | pago
+    valor: Decimal
+    data_vencimento: date
+    data_pagamento: date | None = None
+
+
+class EncaminharLoteIn(BaseModel):
+    despesa_ids: list[int] = Field(min_length=1, max_length=500)
+    conta: EncaminharContaIn = Field(default_factory=EncaminharContaIn)
+
+
+class EncaminharFalha(BaseModel):
+    despesa_id: int
+    descricao: str
+    motivo: str
+
+
+class EncaminharLoteOut(BaseModel):
+    mensagem: str
+    criadas: list[dict] = []  # [{"despesa_id", "conta_pagar_id"}]
+    falhas: list[EncaminharFalha] = []
 
 
 class DespesaOut(Schema):
@@ -646,6 +697,12 @@ class DespesaOut(Schema):
     lancado_por: str | None
     faturado: bool
     fatura_codigo: str | None = None
+    conta_pagar: DespesaContaOut | None = None
+    aviso: str | None = None  # resultado da sincronização com a conta a pagar (edição)
+    reembolso_situacao: str | None = None  # pendente | aprovado | pago | recusado | cancelado
+    reembolso_usuario_id: int | None = None
+    reembolso_usuario_nome: str | None = None
+    reembolso_motivo: str | None = None
 
 
 # ---------- itens a faturar

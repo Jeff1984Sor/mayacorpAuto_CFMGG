@@ -50,6 +50,8 @@ CATALOGO: list[dict] = [
         {"id": "relatorios_fin", "nome": "Fluxo de caixa, DRE, previsão e projeção", "acoes": ["ver"]},
         {"id": "conciliacao", "nome": "Conciliação bancária (extrato do banco × contas a pagar e faturas)", "acoes": ["ver", "conciliar"]},
         {"id": "comissoes", "nome": "Comissões dos profissionais (apuração e geração da conta a pagar)", "acoes": ["ver", "editar"]},
+        {"id": "reembolsos", "nome": "Reembolsos aos profissionais (ver todos os pedidos e pagar; aprovar é só do administrador)",
+         "acoes": ["ver", "pagar"]},
         {"id": "boletos", "nome": "Boletos registrados (CNAB 240: emissão, remessa e retorno)", "acoes": ["ver", "editar", "excluir"]},
     ]},
     {"grupo": "RH", "recursos": [
@@ -101,7 +103,8 @@ def _todas_de(*recursos: str, acoes: tuple[str, ...] | None = None) -> set[str]:
 
 _CADASTROS = ("clientes", "pessoas", "contratos", "casos", "tarefas", "timesheet")
 _FATURAMENTO = ("itens_faturar", "revisoes", "faturas", "relatorio_faturamento", "impostos", "dashboard")
-_FINANCEIRO = ("contas_bancarias", "contas_pagar", "categorias_fin", "fornecedores", "relatorios_fin", "boletos", "comissoes", "conciliacao")
+_FINANCEIRO = ("contas_bancarias", "contas_pagar", "categorias_fin", "fornecedores", "relatorios_fin", "boletos", "comissoes", "conciliacao",
+               "reembolsos")
 _NFSE = ("nfse_emissao", "nfse_notas", "nfse_recebimentos")
 _TRIBUNAIS = ("trib_processos", "trib_protocolos")
 _CONFIG = tuple(r["id"] for g in CATALOGO if g["grupo"] == "Configurações" for r in g["recursos"])
@@ -203,6 +206,9 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("*", r"/faturamento/timesheet/\d+$", "timesheet.lancar"),
     ("*", r"/faturamento/timesheet", "timesheet.ver"),
     ("POST", r"/faturamento/casos/\d+/partes-do-tribunal$", "casos.editar"),
+    # despesa do caso → Contas a pagar: a rota exige também contas_pagar.editar (e .pagar para a baixa "já paga")
+    ("GET", r"/faturamento/despesas/conta-pagar/opcoes$", "contas_pagar.editar"),
+    ("POST", r"/faturamento/despesas/conta-pagar$", "casos.editar"),
     ("GET", r"/faturamento/(casos|anexos|andamentos|despesas)", "casos.ver"),
     ("DELETE", r"/faturamento/casos/\d+$", "casos.excluir"),
     ("*", r"/faturamento/(casos|anexos|andamentos|despesas)", "casos.editar"),
@@ -253,6 +259,14 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("*", r"/boletos/convenios", "cfg_financeiro.editar"),
     ("*", r"/boletos", "boletos.*"),
     # financeiro
+    # reembolsos: pedir, ver os seus, cancelar e anexar comprovante são de todo usuário (a rota confere se é o dono);
+    # aprovar, recusar e gerar a conta: só o administrador (conferido na rota, 403 "Só administradores aprovam reembolsos.")
+    ("GET", r"/reembolsos/(regras|meus)$", LIVRE),
+    ("POST", r"/reembolsos/pedidos$", LIVRE),
+    ("*", r"/reembolsos/\d+/(cancelar|comprovante)$", LIVRE),
+    ("POST", r"/reembolsos/(aprovar|recusar|gerar-conta)$", LIVRE),
+    ("POST", r"/reembolsos/pagar$", "reembolsos.pagar"),
+    ("*", r"/reembolsos(/|$)", "reembolsos.ver"),
     ("*", r"/financeiro/comissoes(/|$)", "comissoes.*e"),  # "editar" = gerar a conta a pagar
     ("GET", r"/financeiro/conciliacao(/|$)", "conciliacao.ver"),
     ("*", r"/financeiro/conciliacao(/|$)", "conciliacao.conciliar"),  # subir extrato, criar, dar baixa, desfazer

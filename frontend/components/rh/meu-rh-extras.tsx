@@ -4,6 +4,7 @@
 import type React from "react";
 
 import { MeusEquipamentos } from "@/components/equipamentos/meu";
+import { MeusReembolsosCompacto } from "@/components/reembolsos/comum";
 import { MeuOnboarding, MeusBeneficios, MinhasFerias } from "@/components/rh_ausencias/meu";
 import { MeuPonto, MinhasAvaliacoes } from "@/components/rh_ponto/meu";
 import { MeusTreinamentos } from "@/components/rh_treinamentos/meu";
@@ -24,4 +25,6 @@ export const MEU_RH_EXTRAS: SecaoMeuRH[] = [
   { id: "avaliacoes", titulo: "Avaliações", recurso: "rh_talentos", Componente: MinhasAvaliacoes },
   { id: "beneficios", titulo: "Benefícios", recurso: "rh_ferias", Componente: MeusBeneficios },
   { id: "equipamentos", titulo: "Equipamentos", recurso: "equipamentos", Componente: MeusEquipamentos },
+  // os reembolsos não dependem do RH: também ficam em /reembolsos (menu Geral › Meus reembolsos), para todo usuário
+  { id: "reembolsos", titulo: "Reembolsos", recurso: "rh", Componente: MeusReembolsosCompacto },
 ];

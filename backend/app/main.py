@@ -37,6 +37,7 @@ from app.modules.faturamento import (
     routes_cobranca,
     routes_limites,
     routes_modelos_nota,
+    routes_reembolsos,
     routes_retencao,
     routes_revisao,
     routes_revisao_versoes,
@@ -179,6 +180,7 @@ app.include_router(routes_cobranca.router, prefix="/api")  # cobrança do contra
 app.include_router(routes_limites.router, prefix="/api")  # limites da regra por hora: saldos (banco/crédito) e ajuste
 app.include_router(routes_modelos_nota.router, prefix="/api")  # Configurações › Modelo de Notas (PDF da NH/ND)
 app.include_router(routes_ts_periodos.router, prefix="/api")  # Configurações › Faturamento › Período de timesheet
+app.include_router(routes_reembolsos.router, prefix="/api")  # pedidos de reembolso dos profissionais e Financeiro › Reembolsos
 app.include_router(mcp_oauth.raiz)  # descoberta OAuth do conector MCP (/.well-known)
 app.include_router(crm_routes.router, prefix="/api")  # Comercial: prospects, oportunidades, funil, atividades e propostas
 

@@ -18,6 +18,10 @@ import { type DespesaOut, ROTULO_DESPESA, type TipoDespesa } from "@/lib/faturam
 import { moeda, tamanhoArquivo, toNum } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { CamposEncaminhar, type ConfigEncaminhar, configVazia, encaminharParaApi, SeloContaPagar, usePodeEncaminhar } from "./despesa-conta-pagar";
+import { useProfissionais } from "./dialogos";
+import { SeloReembolso, useRegrasReembolso } from "@/components/reembolsos/comum";
+
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const paraApi = (s: string) => String(toNum(s.replace(/\./g, "").replace(",", ".")));
 const paraBr = (v: string | number) => toNum(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -74,6 +78,17 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
   const [ia, setIa] = useState<Set<keyof FormDespesa>>(new Set());
   const [lendo, setLendo] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  const podeEncaminhar = usePodeEncaminhar();
+  const [encaminhar, setEncaminhar] = useState(false);
+  const [cfg, setCfg] = useState<ConfigEncaminhar>(configVazia());
+  const [atualizarConta, setAtualizarConta] = useState(true);
+  const contaAberta = despesa?.conta_pagar && despesa.conta_pagar.status !== "pago" ? despesa.conta_pagar : null;
+  // pedido de reembolso: liga/desliga e troca quem pagou só enquanto não foi decidido
+  const [reembolso, setReembolso] = useState(false);
+  const [quemPagou, setQuemPagou] = useState<number | null>(null);
+  const reembolsoAberto = !despesa || !despesa.reembolso_situacao || ["pendente", "cancelado"].includes(despesa.reembolso_situacao);
+  const regras = useRegrasReembolso(open);
+  const profs = useProfissionais(open && reembolso);
   /* eslint-disable react-hooks/set-state-in-effect -- carrega ao abrir */
   useEffect(() => {
     if (!open) return;
@@ -82,6 +97,11 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
     setTocados(new Set(despesa ? (["data", "tipo", "descricao", "valor"] as const) : []));
     setIa(new Set());
     setAviso(null);
+    setEncaminhar(false);
+    setCfg(configVazia());
+    setAtualizarConta(true);
+    setReembolso(despesa?.reembolso_situacao === "pendente");
+    setQuemPagou(despesa?.reembolso_usuario_id ?? null);
   }, [open, despesa]);
   /* eslint-enable react-hooks/set-state-in-effect */
   const set = <K extends keyof FormDespesa>(k: K, v: FormDespesa[K]) => {
@@ -132,14 +152,19 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
 
   const salvar = useMutation({
     mutationFn: async () => {
-      const body = { ...f, descricao: f.descricao.trim(), valor: paraApi(f.valor) };
-      const d = despesa ? await api.put<DespesaOut>(`/faturamento/despesas/${despesa.id}`, body) : await api.post<DespesaOut>(`/faturamento/casos/${casoId}/despesas`, body);
+      const body = { ...f, descricao: f.descricao.trim(), valor: paraApi(f.valor), reembolso: reembolsoAberto ? reembolso : !!despesa?.reembolso_situacao, reembolso_usuario_id: reembolso ? quemPagou : null };
+      const d = despesa
+        ? await api.put<DespesaOut>(`/faturamento/despesas/${despesa.id}`, { ...body, atualizar_conta: !!contaAberta && podeEncaminhar && atualizarConta })
+        : await api.post<DespesaOut>(`/faturamento/casos/${casoId}/despesas`, encaminhar && !reembolso ? { ...body, conta_pagar: encaminharParaApi(cfg) } : body);
       if (arquivo) await enviarComprovante(d.id, arquivo);
       return d;
     },
-    onSuccess: () => {
-      toast.success(despesa ? "Despesa atualizada" : "Despesa lançada");
+    onSuccess: (d) => {
+      toast.success(despesa ? "Despesa atualizada" : d.conta_pagar ? "Despesa lançada e encaminhada para Contas a pagar" : d.reembolso_situacao ? "Pedido de reembolso lançado" : "Despesa lançada", {
+        description: d.aviso ?? undefined,
+      });
       qc.invalidateQueries({ queryKey: ["fat"] });
+      if (d.conta_pagar) qc.invalidateQueries({ queryKey: ["fin"] });
       onOpenChange(false);
     },
   });
@@ -156,6 +181,8 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
         if (f.descricao.trim().length < 2) return toast.error("Informe a descrição.");
         if (!valorOk(f.valor)) return toast.error("Informe um valor maior que zero, ex.: 150,00.");
         if (arquivo && arquivo.size > 15 * 1024 * 1024) return toast.error("O comprovante passa de 15 MB.");
+        if (reembolso && reembolsoAberto && regras.data?.exige_comprovante && !arquivo && !despesa?.tem_comprovante)
+          return toast.error("Anexe o comprovante: o pedido de reembolso precisa dele para ser aprovado.");
         salvar.mutate();
       }}
     >
@@ -209,6 +236,62 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
             <Switch checked={f.reembolsavel} onCheckedChange={(v) => set("reembolsavel", v)} aria-label="Reembolsável pelo cliente" /> Reembolsável pelo cliente
           </label>
         </div>
+        {reembolsoAberto ? (
+          <div className="space-y-3 rounded-xl border border-dashed p-3 sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Switch checked={reembolso} onCheckedChange={setReembolso} aria-label="Pedido de reembolso" /> Pedido de reembolso (pago do próprio bolso)
+            </label>
+            <p className="text-xs text-muted-foreground">
+              O profissional recebe de volta depois que um administrador aprovar, em Financeiro › Reembolsos. A despesa vai para o faturamento do cliente do mesmo jeito.
+              {regras.data?.exige_comprovante ? " O comprovante é obrigatório." : ""}
+            </p>
+            {reembolso && (
+              <Field label="Quem pagou" htmlFor="desp-quem">
+                <NativeSelect id="desp-quem" value={quemPagou ?? ""} onChange={(e) => setQuemPagou(e.target.value ? Number(e.target.value) : null)}>
+                  <option value="">Eu (quem está lançando)</option>
+                  {(profs.data ?? [])
+                    .filter((p) => p.ativo)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nome}
+                      </option>
+                    ))}
+                </NativeSelect>
+              </Field>
+            )}
+          </div>
+        ) : (
+          despesa?.reembolso_situacao && (
+            <div className="rounded-xl border p-3 text-sm sm:col-span-2">
+              <SeloReembolso situacao={despesa.reembolso_situacao} nome={despesa.reembolso_usuario_nome} />
+              <p className="mt-1 text-xs text-muted-foreground">O pedido já foi decidido: o reembolso não muda por aqui.</p>
+            </div>
+          )
+        )}
+        {!despesa && podeEncaminhar && !reembolso && (
+          <div className="space-y-3 rounded-xl border border-dashed p-3 sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Switch checked={encaminhar} onCheckedChange={setEncaminhar} aria-label="Encaminhar para Contas a pagar" /> Encaminhar para Contas a pagar
+            </label>
+            <p className="text-xs text-muted-foreground">Cria a conta a pagar desta despesa no Financeiro, com o comprovante anexado. A despesa continua no faturamento do cliente do mesmo jeito.</p>
+            {encaminhar && <CamposEncaminhar valor={cfg} onChange={setCfg} reembolsavel={f.reembolsavel} idBase="desp-cp" />}
+          </div>
+        )}
+        {despesa?.conta_pagar && (
+          <div className="space-y-2 rounded-xl border p-3 text-sm sm:col-span-2">
+            <SeloContaPagar conta={despesa.conta_pagar} />
+            {contaAberta ? (
+              podeEncaminhar && (
+                <label className="flex items-center gap-2">
+                  <Switch checked={atualizarConta} onCheckedChange={setAtualizarConta} aria-label="Atualizar a conta a pagar" />
+                  Levar valor, data e descrição alterados para a conta a pagar #{contaAberta.id}
+                </label>
+              )
+            ) : (
+              <p className="text-xs text-muted-foreground">A conta a pagar já foi paga: alterar a despesa não muda a conta.</p>
+            )}
+          </div>
+        )}
       </div>
     </FormDialog>
   );

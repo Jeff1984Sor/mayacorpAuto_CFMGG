@@ -266,8 +266,10 @@ def excluir_conta(db: Session, conta: ContaPagar, escopo: str) -> int:
                                                         ContaPagar.data_pagamento.is_(None),
                                                         ContaPagar.data_vencimento >= conta.data_vencimento)))
     from app.modules.comissoes.service import soltar_contas
+    from app.modules.faturamento import despesa_conta
 
     soltar_contas(db, [c.id for c in alvo])  # comissões desta conta voltam a ficar "a pagar"
+    despesa_conta.soltar_contas(db, [c.id for c in alvo])  # a despesa do caso fica (faturamento), sem a ligação
     for c in alvo:
         db.delete(c)
     return len(alvo)

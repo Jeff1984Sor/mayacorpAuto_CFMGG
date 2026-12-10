@@ -15,7 +15,7 @@ from app.core.deps import Admin, Ctx, Operador
 from app.core.models import Cargo, Usuario
 from app.core.schemas import Mensagem
 from app.modules.faturamento import casos as regras_caso
-from app.modules.faturamento import listas, service, titulo_caso, ts_periodos
+from app.modules.faturamento import despesa_conta, listas, reembolsos, service, titulo_caso, ts_periodos
 from app.modules.faturamento.judiciario import INSTANCIAS
 from app.modules.faturamento.models import (
     ROTULO_TIPO_CASO,
@@ -58,9 +58,14 @@ from app.modules.faturamento.schemas import (
     ContratoIn,
     ContratoOut,
     ContratoPendenteOut,
+    DespesaContaOut,
     DespesaIn,
     DespesaOut,
     EmitirNfseIn,
+    EncaminharContaIn,
+    EncaminharFalha,
+    EncaminharLoteIn,
+    EncaminharLoteOut,
     FaturadaOut,
     FaturarIn,
     FaturarOut,
@@ -1260,11 +1265,50 @@ def excluir_horas(tid: int, ctx: Operador):
 
 
 # ================================================================ despesas
-def _desp_out(ctx, d: Despesa) -> DespesaOut:
+def _desp_out(ctx, d: Despesa, aviso: str | None = None) -> DespesaOut:
     u = ctx.db.get(Usuario, d.lancado_por_id) if d.lancado_por_id else None
+    conta = despesa_conta.conta_da(ctx.db, d)
     return DespesaOut(id=d.id, caso_id=d.caso_id, data=d.data, tipo=d.tipo, descricao=d.descricao, valor=d.valor,
                       reembolsavel=d.reembolsavel, tem_comprovante=bool(d.comprovante_path), lancado_por=u.nome if u else None,
-                      faturado=d.fatura_item_id is not None, fatura_codigo=_fatura_codigo(ctx, d.fatura_item_id))
+                      faturado=d.fatura_item_id is not None, fatura_codigo=_fatura_codigo(ctx, d.fatura_item_id),
+                      conta_pagar=DespesaContaOut(id=conta.id, status=conta.status, valor=conta.valor,
+                                                  data_vencimento=conta.data_vencimento,
+                                                  data_pagamento=conta.data_pagamento) if conta else None,
+                      aviso=aviso, reembolso_situacao=reembolsos.situacao(ctx.db, d), reembolso_usuario_id=d.reembolso_usuario_id,
+                      reembolso_usuario_nome=(r.nome if (r := ctx.db.get(Usuario, d.reembolso_usuario_id)) else None)
+                      if d.reembolso_usuario_id else None, reembolso_motivo=d.reembolso_motivo)
+
+
+def _exigir(ctx, permissao: str, texto: str) -> None:
+    if not ctx.pode(permissao):
+        raise HTTPException(403, f"Seu perfil de acesso não permite {texto}.")
+
+
+def _validar_encaminhar(ctx, cfg: EncaminharContaIn) -> None:
+    """Encaminhar exige casos.editar (a rota) e contas_pagar.editar; a baixa "já paga", contas_pagar.pagar."""
+    from app.modules.financas.models import ContaBancaria, Fornecedor
+
+    _exigir(ctx, "contas_pagar.editar", "lançar no Contas a pagar")
+    if cfg.ja_paga:
+        _exigir(ctx, "contas_pagar.pagar", "dar baixa em contas a pagar")
+    if cfg.fornecedor_id:
+        _get(ctx, Fornecedor, cfg.fornecedor_id, "Fornecedor")
+    if cfg.funcionario_id:
+        _get(ctx, Usuario, cfg.funcionario_id, "Profissional")
+    for bid in (cfg.conta_bancaria_id, cfg.conta_pagamento_id):
+        if bid:
+            _get(ctx, ContaBancaria, bid, "Conta bancária")
+
+
+def _encaminhar(ctx, d: Despesa, cfg: EncaminharContaIn):
+    try:
+        conta = despesa_conta.encaminhar(ctx.db, ctx.tenant_id, ctx.usuario, d, cfg.model_dump())
+    except despesa_conta.DespesaConta as e:
+        raise HTTPException(400, str(e)) from e
+    ctx.auditar("faturamento.despesa.encaminhar", "fat_despesa", d.id, descricao=f"{d.descricao}: conta a pagar #{conta.id}")
+    ctx.auditar("financeiro.conta_pagar.criar", "fin_conta_pagar", conta.id,
+                descricao=f"{conta.descricao} {conta.valor} (despesa do caso)" + (" — já paga" if conta.data_pagamento else ""))
+    return conta
 
 
 @router.get("/casos/{cid}/despesas", response_model=list[DespesaOut])
@@ -1277,34 +1321,127 @@ def despesas(cid: int, ctx: Ctx):
 @router.post("/casos/{cid}/despesas", response_model=DespesaOut, status_code=201)
 def lancar_despesa(cid: int, dados: DespesaIn, ctx: Operador):
     _get(ctx, Caso, cid, "Caso")
-    d = Despesa(tenant_id=ctx.tenant_id, caso_id=cid, lancado_por_id=ctx.usuario.id, **dados.model_dump())
+    if dados.conta_pagar and dados.reembolso:
+        raise HTTPException(400, "Pedido de reembolso não é encaminhado direto: a conta a pagar nasce quando o pedido é aprovado.")
+    if dados.conta_pagar:
+        _validar_encaminhar(ctx, dados.conta_pagar)
+    quem = profissional_de(ctx, dados.reembolso_usuario_id) if dados.reembolso and dados.reembolso_usuario_id else ctx.usuario.id
+    d = Despesa(tenant_id=ctx.tenant_id, caso_id=cid, lancado_por_id=ctx.usuario.id, **dados.model_dump(exclude=_SO_ENTRADA))
+    if dados.reembolso:
+        reembolsos.marcar_pedido(d, quem)
     ctx.db.add(d)
     ctx.db.flush()
     ctx.auditar("faturamento.despesa.lancar", "fat_despesa", d.id, descricao=f"{d.descricao}: {d.valor}")
+    if dados.reembolso:
+        ctx.auditar("faturamento.reembolso.pedir", "fat_despesa", d.id, descricao=f"{d.descricao}: {d.valor} (usuário #{quem})")
+    if dados.conta_pagar:
+        _encaminhar(ctx, d, dados.conta_pagar)
     ctx.db.commit()
+    if dados.reembolso:
+        from app.modules.faturamento.routes_reembolsos import avisar_novo
+
+        avisar_novo(ctx, d)
     return _desp_out(ctx, d)
+
+
+_SO_ENTRADA = {"conta_pagar", "atualizar_conta", "reembolso", "reembolso_usuario_id"}
+
+
+@router.get("/despesas/conta-pagar/opcoes")
+def opcoes_conta_pagar(ctx: Ctx):
+    """O que o formulário "Encaminhar para Contas a pagar" precisa (sem exigir as permissões de cadastro do financeiro)."""
+    from app.modules.financas.models import CategoriaFinanceira, ContaBancaria, Fornecedor, TipoCategoria
+
+    _exigir(ctx, "contas_pagar.editar", "lançar no Contas a pagar")
+    reemb = despesa_conta.categoria_sugerida(ctx.db, ctx.tenant_id, True)
+    nao_reemb = despesa_conta.categoria_sugerida(ctx.db, ctx.tenant_id, False)
+    ctx.db.commit()
+    cats = ctx.db.scalars(select(CategoriaFinanceira).where(CategoriaFinanceira.tenant_id == ctx.tenant_id,
+                                                           CategoriaFinanceira.tipo == TipoCategoria.despesa,
+                                                           CategoriaFinanceira.ativo).order_by(CategoriaFinanceira.nome))
+    return {
+        "categorias": [{"id": c.id, "nome": c.nome, "subcategorias": [{"id": s.id, "nome": s.nome} for s in c.subcategorias if s.ativo]}
+                       for c in cats],
+        "fornecedores": [{"id": f.id, "nome": f.nome, "cpf_cnpj": f.cpf_cnpj} for f in ctx.db.scalars(
+            select(Fornecedor).where(Fornecedor.tenant_id == ctx.tenant_id, Fornecedor.ativo).order_by(Fornecedor.nome))],
+        "contas_bancarias": [{"id": b.id, "nome": b.nome} for b in ctx.db.scalars(
+            select(ContaBancaria).where(ContaBancaria.tenant_id == ctx.tenant_id, ContaBancaria.ativo).order_by(ContaBancaria.nome))],
+        "profissionais": [{"id": u.id, "nome": u.nome} for u in ctx.db.scalars(
+            select(Usuario).where(Usuario.tenant_id == ctx.tenant_id, Usuario.ativo).order_by(Usuario.nome))],
+        "categoria_reembolsavel_id": reemb.id, "categoria_nao_reembolsavel_id": nao_reemb.id,
+        "pode_pagar": ctx.pode("contas_pagar.pagar"),
+    }
+
+
+@router.post("/despesas/conta-pagar", response_model=EncaminharLoteOut)
+def encaminhar_despesas(dados: EncaminharLoteIn, ctx: Operador):
+    """Encaminha despesas já lançadas (uma ou várias): uma conta a pagar por despesa, com a mesma configuração.
+    A despesa que já tem conta (ou que falhar) não impede as outras: volta em `falhas`. Faturada também pode."""
+    _validar_encaminhar(ctx, dados.conta)
+    r = EncaminharLoteOut(mensagem="")
+    for did in dict.fromkeys(dados.despesa_ids):
+        d = _get(ctx, Despesa, did, "Despesa")
+        try:
+            with ctx.db.begin_nested():
+                conta = _encaminhar(ctx, d, dados.conta)
+        except HTTPException as e:
+            r.falhas.append(EncaminharFalha(despesa_id=d.id, descricao=d.descricao, motivo=str(e.detail)))
+            continue
+        r.criadas.append({"despesa_id": d.id, "conta_pagar_id": conta.id})
+    ctx.db.commit()
+    r.mensagem = (f"{len(r.criadas)} conta(s) a pagar criada(s)." if r.criadas else "Nenhuma conta criada.") + (
+        f" {len(r.falhas)} despesa(s) ficaram de fora." if r.falhas else "")
+    return r
 
 
 @router.put("/despesas/{did}", response_model=DespesaOut)
 def alterar_despesa(did: int, dados: DespesaIn, ctx: Operador):
     d = _get(ctx, Despesa, did, "Despesa")
     _editavel(d, "Despesa")
-    for k, v in dados.model_dump().items():
+    if dados.atualizar_conta and d.conta_pagar_id:
+        _exigir(ctx, "contas_pagar.editar", "alterar a conta a pagar")
+    antes = {"valor": d.valor, "data": d.data, "descricao": d.descricao}
+    for k, v in dados.model_dump(exclude=_SO_ENTRADA).items():
         setattr(d, k, v)
+    # o pedido de reembolso só liga/desliga ou troca de profissional enquanto não foi decidido
+    if dados.reembolso and d.reembolso_status in (None, "pendente", "cancelado"):
+        quem = profissional_de(ctx, dados.reembolso_usuario_id) if dados.reembolso_usuario_id else (d.reembolso_usuario_id or ctx.usuario.id)
+        if d.reembolso_status != "pendente" or quem != d.reembolso_usuario_id:
+            if d.conta_pagar_id:
+                raise HTTPException(400, "Esta despesa já está no Contas a pagar: não pode virar pedido de reembolso.")
+            reembolsos.marcar_pedido(d, quem)
+            ctx.auditar("faturamento.reembolso.pedir", "fat_despesa", d.id, descricao=f"{d.descricao}: {d.valor} (usuário #{quem})")
+    elif not dados.reembolso and d.reembolso_status == "pendente":
+        d.reembolso_usuario_id = d.reembolso_status = None
+        ctx.auditar("faturamento.reembolso.cancelar", "fat_despesa", d.id, descricao=f"{d.descricao}: deixou de ser pedido de reembolso")
+    ctx.db.flush()
+    aviso = despesa_conta.ao_alterar(ctx.db, d, antes, dados.atualizar_conta)
+    if aviso and dados.atualizar_conta and d.conta_pagar_id and aviso.endswith("atualizada."):
+        ctx.auditar("financeiro.conta_pagar.alterar", "fin_conta_pagar", d.conta_pagar_id,
+                    descricao=f"Acompanhou a despesa do caso #{d.id}: {d.descricao} {d.valor}")
     ctx.db.commit()
-    return _desp_out(ctx, d)
+    return _desp_out(ctx, d, aviso)
 
 
 @router.delete("/despesas/{did}", response_model=Mensagem)
-def excluir_despesa(did: int, ctx: Operador):
+def excluir_despesa(did: int, ctx: Operador, excluir_conta: bool = False):
+    """Com conta a pagar em aberto: `excluir_conta` exclui a conta junto (exige contas_pagar.excluir); senão ela fica
+    no Financeiro, desvinculada. Conta paga sempre fica."""
     d = _get(ctx, Despesa, did, "Despesa")
     _editavel(d, "Despesa")
+    conta = despesa_conta.conta_da(ctx.db, d)
+    if excluir_conta and conta and not conta.data_pagamento:
+        _exigir(ctx, "contas_pagar.excluir", "excluir contas a pagar")
     ctx.auditar("faturamento.despesa.excluir", "fat_despesa", d.id, descricao=f"{d.descricao}: {d.valor}")
+    extra = despesa_conta.ao_excluir(ctx.db, d, excluir_conta)
+    if conta:
+        ctx.auditar("financeiro.conta_pagar." + ("excluir" if "excluída" in extra else "desvincular"), "fin_conta_pagar", conta.id,
+                    descricao=f"Despesa do caso excluída ({d.descricao}: {d.valor})")
     for anexo in ctx.db.scalars(select(AnexoCaso).where(AnexoCaso.despesa_id == d.id)):
         ctx.db.delete(anexo)
     ctx.db.delete(d)
     ctx.db.commit()
-    return Mensagem(mensagem="Despesa excluída.")
+    return Mensagem(mensagem="Despesa excluída." + extra)
 
 
 @router.post("/despesas/{did}/comprovante", response_model=DespesaOut)
@@ -1320,7 +1457,10 @@ async def enviar_comprovante(did: int, ctx: Operador, arquivo: UploadFile = File
     pasta.mkdir(parents=True, exist_ok=True)
     destino = pasta / f"despesa_{d.id}{ext}"
     destino.write_bytes(conteudo)
-    d.comprovante_path = str(destino)
+    antigo, d.comprovante_path = d.comprovante_path, str(destino)
+    conta = despesa_conta.conta_da(ctx.db, d)
+    if conta and conta.anexo_path in (None, antigo):  # a conta a pagar usa o mesmo arquivo (sem cópia)
+        conta.anexo_path = d.comprovante_path
     # o comprovante também aparece em Anexos do caso, na pasta "Despesas"
     anexo = ctx.db.scalar(select(AnexoCaso).where(AnexoCaso.despesa_id == d.id))
     if not anexo:

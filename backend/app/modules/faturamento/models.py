@@ -10,7 +10,7 @@ fica ligado ao item da fatura que o cobrou. Cancelar a fatura solta os itens de 
 """
 
 import enum
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -29,7 +29,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
-from app.core.db import Base, Timestamped
+from app.core.db import Base, Timestamped, UtcDateTime
 
 Dinheiro = Numeric(15, 2)
 
@@ -105,6 +105,10 @@ class ConfigFaturamento(Base, Timestamped):
     texto_servico: Mapped[str | None] = mapped_column(String(80))
     # Regra de retenção de impostos federais (retencao.py): sem | com (padrão, o comportamento antigo) | gross_up
     regra_retencao: Mapped[str] = mapped_column(String(10), default="com", server_default="com")
+    # pedidos de reembolso (reembolsos.py; só o administrador aprova): exige comprovante para aprovar; o limite por
+    # pedido é só um alerta na tela
+    reembolso_exige_comprovante: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    reembolso_limite: Mapped[Decimal | None] = mapped_column(Dinheiro)
 
 
 class Contrato(Base, Timestamped):
@@ -517,6 +521,16 @@ class Despesa(Base, Timestamped):
     comprovante_path: Mapped[str | None] = mapped_column(String(500))
     lancado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
     fatura_item_id: Mapped[int | None] = mapped_column(ForeignKey("fat_fatura_item.id", ondelete="SET NULL"))
+    # encaminhada para Contas a pagar (despesa_conta.py): no máximo uma conta por despesa (o reembolso agrupado põe várias
+    # despesas do mesmo profissional numa conta só); o faturamento não muda
+    conta_pagar_id: Mapped[int | None] = mapped_column(ForeignKey("fin_conta_pagar.id", ondelete="SET NULL"), index=True)
+    # pedido de reembolso (reembolsos.py): o profissional pagou do próprio bolso. Situação gravada: pendente | aprovado |
+    # recusado | cancelado; "pago" é calculado (aprovado com a conta a pagar paga)
+    reembolso_usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"), index=True)
+    reembolso_status: Mapped[str | None] = mapped_column(String(12), index=True)
+    reembolso_motivo: Mapped[str | None] = mapped_column(Text)
+    reembolso_decidido_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
+    reembolso_decidido_em: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
     caso: Mapped[Caso] = relationship()
 

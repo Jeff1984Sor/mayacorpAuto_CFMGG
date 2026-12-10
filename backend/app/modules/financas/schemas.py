@@ -215,6 +215,18 @@ class ContaPagarEdicaoIn(ContaPagarIn):
     escopo: str = Field(default="ocorrencia", pattern="^(ocorrencia|serie)$")
 
 
+class DespesaDaContaOut(BaseModel):
+    """A conta nasceu de uma despesa do caso ("Despesa do caso #N")."""
+
+    despesa_id: int
+    caso_id: int
+    caso_numero: int
+    caso_titulo: str
+    cliente: str | None = None
+    faturada: bool = False
+    reembolso: bool = False  # pedido de reembolso do profissional
+
+
 class ContaPagarOut(Schema):
     id: int
     descricao: str
@@ -249,6 +261,7 @@ class ContaPagarOut(Schema):
     tem_comprovante: bool = False
     agendamento_enviado_em: date | None
     rateio: list[RateioOut] = []
+    despesas: list[DespesaDaContaOut] = []  # a conta nasceu de despesa(s) do caso (reembolso agrupado: várias)
 
 
 class ContasPagarListaOut(BaseModel):

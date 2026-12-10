@@ -31,6 +31,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { CategoriaSubSelect, mesAtual } from "@/components/financeiro/comum";
+import { DespesaDoCaso } from "@/components/financeiro/pagar/despesa-do-caso";
 import { ImportarContasDialog, PagarDialog } from "@/components/financeiro/pagar/dialogos";
 import { PagarLoteDialog } from "@/components/financeiro/pagar/pagar-lote";
 import { Stat } from "@/components/financeiro/ui";
@@ -342,6 +343,9 @@ function Lancamentos() {
                           )}
                         </p>
                         {c.favorecido_nome && c.descricao && <p className="truncate text-[11px] text-muted-foreground">{c.descricao}</p>}
+                        {c.despesas.map((d) => (
+                          <DespesaDoCaso key={d.despesa_id} d={d} />
+                        ))}
                       </td>
                       <td className="max-w-52 px-3 py-3 text-xs">
                         <Rateio c={c} />
@@ -502,7 +506,7 @@ function Lancamentos() {
         open={!!excluir}
         onOpenChange={(o) => !o && setExcluir(null)}
         titulo="Excluir esta conta?"
-        descricao={excluir ? `${excluir.favorecido_nome || excluir.descricao} · ${moeda(excluir.valor)} · vence ${data(excluir.data_vencimento)}${excluir.data_pagamento ? ". O pagamento e o lançamento no extrato também são desfeitos." : ""}` : ""}
+        descricao={excluir ? `${excluir.favorecido_nome || excluir.descricao} · ${moeda(excluir.valor)} · vence ${data(excluir.data_vencimento)}${excluir.data_pagamento ? ". O pagamento e o lançamento no extrato também são desfeitos." : ""}${excluir.despesas.length ? ` A despesa do caso continua no faturamento do cliente, só sem a ligação${excluir.despesas.some((d) => d.reembolso) ? " (o pedido de reembolso volta a aprovado sem conta)" : ""}.` : ""}` : ""}
         confirmar={excluir?.grupo_recorrencia ? "Só esta" : "Excluir"}
         destrutivo
         carregando={remover.isPending}

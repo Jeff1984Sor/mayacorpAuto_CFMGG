@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
 import { ContaPagarForm } from "@/components/financeiro/pagar/conta-pagar-form";
+import { DespesaDoCaso } from "@/components/financeiro/pagar/despesa-do-caso";
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { PageHeader } from "@/components/mayacorp/page-header";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,18 @@ export default function EditarContaPagarPage() {
         icone={CalendarClock}
         migalhas={[{ label: "Contas a Pagar" }, { label: "Lançamentos", href: "/financeiro/pagar" }, { label: "Editar" }]}
       />
+      {q.data && q.data.despesas.length > 0 && (
+        <div className="mb-4 space-y-1 rounded-xl border bg-info/5 px-4 py-2.5 text-sm">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {q.data.despesas.map((d) => (
+              <DespesaDoCaso key={d.despesa_id} d={d} className="text-sm" />
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {q.data.despesas.some((d) => d.reembolso) ? "Reembolso ao profissional. " : ""}Alterar ou pagar esta conta não muda a despesa nem a Nota de Despesas do cliente.
+          </p>
+        </div>
+      )}
       {q.isPending ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : !q.data ? (

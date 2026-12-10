@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { ClientesMulti, type ClienteEscolhido } from "@/components/faturamento/clientes-multi";
+import { RevisorSelect } from "@/components/faturamento/cobranca-campos";
 import { IaBadge } from "@/components/faturamento/ia-score";
 import { Diferenca, diasDesde, STATUS_REVISAO } from "@/components/faturamento/revisao-util";
 import { linhaClicavel, SearchInput, Segmented, TableCard, TableSkeleton, Toolbar } from "@/components/mayacorp/data-table";
@@ -15,6 +16,7 @@ import { PageHeader } from "@/components/mayacorp/page-header";
 import { Pill, StatusBadge } from "@/components/mayacorp/status-badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useUsaContrato } from "@/lib/contrato";
 import { documentoDaAba, type RevisaoResumo, type StatusRevisao } from "@/lib/faturamento";
 import { data, moeda, toNum } from "@/lib/format";
@@ -28,9 +30,19 @@ export default function RevisoesPage() {
   const [status, setStatus] = useState<Filtro>("em_revisao");
   const [cliente, setCliente] = useState<ClienteEscolhido[]>([]);
   const [q, setQ] = useState("");
+  // Revisor: abre no usuário logado; "Todos os revisores" (null) tira o filtro.
+  const { usuario } = useAuth();
+  const [revisorEscolhido, setRevisor] = useState<number | null | undefined>(undefined);
+  const revisor = revisorEscolhido === undefined ? (usuario?.id ?? null) : revisorEscolhido;
   const lista = useQuery({
-    queryKey: ["fat", "revisoes", status, cliente[0]?.id ?? null],
-    queryFn: () => api.get<RevisaoResumo[]>("/faturamento/revisoes", { status, tomador_id: cliente[0]?.id }),
+    queryKey: ["fat", "revisoes", status, cliente[0]?.id ?? null, revisor],
+    queryFn: () =>
+      api.get<RevisaoResumo[]>("/faturamento/revisoes", {
+        status,
+        tomador_id: cliente[0]?.id,
+        responsavel_id: revisor ?? undefined,
+      }),
+    enabled: !!usuario,
   });
   const termo = q.trim().toLowerCase();
   const itens = (lista.data ?? []).filter(
@@ -65,6 +77,9 @@ export default function RevisoesPage() {
             />
             <div className="sm:w-64">
               <ClientesMulti unico valor={cliente} onChange={setCliente} id="revisoes-cliente" />
+            </div>
+            <div className="sm:w-56">
+              <RevisorSelect id="revisoes-revisor" valor={revisor} onChange={setRevisor} vazio="Todos os revisores" />
             </div>
             <SearchInput value={q} onChange={setQ} placeholder={usaContrato ? "Nº, cliente ou contrato" : "Nº ou cliente"} />
           </div>

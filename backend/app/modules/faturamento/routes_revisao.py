@@ -124,8 +124,11 @@ def enviar_para_revisao(dados: EnviarRevisaoIn, ctx: Operador):
 
 @router.get("/revisoes", response_model=list[RevisaoResumoOut])
 def revisoes(ctx: Ctx, status: str | None = Query("em_revisao", pattern="^(em_revisao|faturada|descartada|todas)$"),
-             tomador_id: int | None = None):
+             tomador_id: int | None = None, responsavel_id: int | None = None):
+    """`responsavel_id`: só as revisões desse revisor (a tela abre no usuário logado; vazio = de todos)."""
     q = select(Revisao).where(Revisao.tenant_id == ctx.tenant_id)
+    if responsavel_id:
+        q = q.where(Revisao.responsavel_id == responsavel_id)
     if status and status != "todas":
         q = q.where(Revisao.status == StatusRevisao(status))
     if tomador_id:

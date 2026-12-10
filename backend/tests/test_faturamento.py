@@ -93,6 +93,7 @@ def test_itens_a_faturar_e_faturas_nh_nd(cliente):  # noqa: F811
     r = cliente.get("/api/faturamento/itens-a-faturar", headers=h, params={**params, "aba": "despesas"}).json()
     item = r["clientes"][0]["contratos"][0]["itens"][0]
     assert item["chave"] == f"desp:{desp['id']}" and item["valor"] == "320.50"
+    nds_antes = sum(v["qtd"] for v in cliente.get("/api/nfse/faturas/resumo", headers=h, params={"tipo": "despesas"}).json().values())
     nd = cliente.post("/api/faturamento/faturar", headers=h, json={"aba": "despesas", **params, "chaves": [item["chave"]]}).json()
     nd = nd["faturas"][0]
     assert nd["codigo"].startswith("ND ")
@@ -102,7 +103,7 @@ def test_itens_a_faturar_e_faturas_nh_nd(cliente):  # noqa: F811
         docs = {c["documento"] for col in fluxo["colunas"].values() for c in col["cards"]}
         assert docs == {doc}, (tipo, docs)
     res = cliente.get("/api/nfse/faturas/resumo", headers=h, params={"tipo": "despesas"}).json()
-    assert sum(v["qtd"] for v in res.values()) == 1
+    assert sum(v["qtd"] for v in res.values()) == nds_antes + 1  # outros testes do mesmo banco também fazem ND
     assert cliente.get(f"/api/nfse/faturas/{nd['id']}/pdf", headers=h).content[:5] == b"%PDF-"
     r = cliente.post("/api/faturamento/emitir-nfse", headers=h, json={"fatura_ids": [nd["id"]]})
     assert r.status_code == 400 and "Nota de Despesas" in r.json()["detail"]
@@ -211,6 +212,14 @@ def test_revisao_da_fatura(cliente):  # noqa: F811
     # fluxo mostra "Em revisão"
     fluxo = cliente.get("/api/faturamento/fluxo", headers=h).json()
     assert any(c["id"] == rid for c in fluxo["colunas"]["em_revisao"]["cards"])
+    # filtro por revisor na lista de revisões
+    revisor = cliente.get(f"/api/faturamento/revisoes/{rid}", headers=h).json()["responsavel_id"]
+    if revisor:
+        lst = cliente.get("/api/faturamento/revisoes", headers=h, params={"responsavel_id": revisor}).json()
+        assert any(x["id"] == rid for x in lst)
+    lst = cliente.get("/api/faturamento/revisoes", headers=h, params={"responsavel_id": 999999}).json()
+    assert not any(x["id"] == rid for x in lst)
+    assert any(x["id"] == rid for x in cliente.get("/api/faturamento/revisoes", headers=h).json())
 
     # incluir a parcela de abril, adicionar horas (valor/hora informado), lançamento avulso, excluir, editar
     disp = cliente.get(f"/api/faturamento/revisoes/{rid}/disponiveis", headers=h).json()

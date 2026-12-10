@@ -216,6 +216,19 @@ export interface ContaPagarOut {
   tem_comprovante: boolean;
   agendamento_enviado_em: string | null;
   rateio: RateioOut[];
+  /** a conta nasceu de despesa(s) do caso ("Despesa do caso #N"); o reembolso agrupado traz várias */
+  despesas: DespesaDaConta[];
+}
+
+export interface DespesaDaConta {
+  despesa_id: number;
+  caso_id: number;
+  caso_numero: number;
+  caso_titulo: string;
+  cliente: string | null;
+  faturada: boolean;
+  /** pedido de reembolso do profissional */
+  reembolso: boolean;
 }
 
 export interface ContasPagarListaOut {

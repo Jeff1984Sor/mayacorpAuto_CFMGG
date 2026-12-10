@@ -113,6 +113,7 @@ export const NAV: NavGrupo[] = [
     titulo: "Geral",
     itens: [
       { label: "Início", href: "/", icone: Home, exato: true },
+      { label: "Meus reembolsos", href: "/reembolsos", icone: HandCoins, foraDoPainel: true },
       { label: "Comunicador", href: "/comunicador", icone: MessagesSquare, permissao: "comunicador.usar", atalho: "G M", badge: "comunicador" },
       { label: "Relatórios", href: "/relatorios", icone: ChartPie, foraDoPainel: true, recurso: "relatorios" },
     ],
@@ -171,6 +172,7 @@ export const NAV: NavGrupo[] = [
       { label: "Categorias e Subcategorias", href: "/financeiro/categorias", icone: FolderTree, permissao: "categorias_fin.ver" },
       { label: "Fornecedores", href: "/financeiro/fornecedores", icone: Truck, permissao: "fornecedores.ver" },
       { label: "Comissões", href: "/financeiro/comissoes", icone: BadgePercent, permissao: "comissoes.ver", recurso: "comissoes" },
+      { label: "Reembolsos", href: "/financeiro/reembolsos", icone: HandCoins, permissao: "reembolsos.ver" },
       { label: "Baixar modelo (.xlsx)", href: "/financeiro/pagar/modelo", icone: Download, permissao: "contas_pagar.editar" },
     ],
   },
