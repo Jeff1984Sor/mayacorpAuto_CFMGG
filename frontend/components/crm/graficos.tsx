@@ -283,7 +283,7 @@ export function PorOrigem({ ind, sel, onOrigem }: { ind: Indicadores; sel?: stri
       {dados.length === 0 ? (
         <SemDados />
       ) : (
-        <div className="flex flex-col items-center gap-4 sm:flex-row">
+        <div className="flex flex-col items-center gap-4">
           <div className="relative size-44 shrink-0">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
