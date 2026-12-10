@@ -84,7 +84,7 @@ def inicio(ctx: Ctx):
         saida["numeros"].append({"rotulo": "Casos abertos este mês", "valor": conta(
             Caso, Caso.tenant_id == t, Caso.data_abertura >= hoje.replace(day=1)), "href": "/faturamento/casos", "icone": "novo"})
     if ctx.pode("clientes.ver"):
-        saida["numeros"].append({"rotulo": "Clientes ativos", "valor": conta(Tomador, Tomador.tenant_id == t, Tomador.ativo.is_(True)),
+        saida["numeros"].append({"rotulo": "Clientes ativos", "valor": conta(Tomador, Tomador.tenant_id == t, Tomador.ativo.is_(True), Tomador.so_clientes()),
                                  "href": "/cadastros/clientes", "icone": "clientes"})
     if ctx.pode("contratos.ver"):
         saida["numeros"].append({"rotulo": "Contratos ativos", "valor": conta(Contrato, Contrato.tenant_id == t, Contrato.ativo.is_(True)),

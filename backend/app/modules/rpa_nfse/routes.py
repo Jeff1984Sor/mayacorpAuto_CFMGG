@@ -20,6 +20,7 @@ from app.core.deps import Admin, Contexto, Ctx, Operador
 from app.core.documentos import cnpj_valido, documento_valido, so_digitos
 from app.core.models import Certificado
 from app.core.schemas import Mensagem, Pagina
+from app.modules.faturamento import modelos_nota
 from app.modules.rpa_nfse import fatura, raio_x, service, tasks, validator
 from app.modules.rpa_nfse.models import (
     Emissora,
@@ -266,8 +267,16 @@ def _tomador_out(ctx, t: Tomador, stats: tuple[int, Decimal] | None = None) -> T
     )
 
 
+def _cliente_do_tenant(ctx, tid: int) -> Tomador:
+    """O cliente do escritório. Prospect não é cliente: aqui ele não existe (é aberto em Comercial › Prospects)."""
+    t = _do_tenant(ctx, Tomador, tid)
+    if t.eh_prospect:
+        raise HTTPException(404, f"{t.nome} ainda é um prospect: abra em Comercial › Prospects.")
+    return t
+
+
 def _filtro_tomadores(ctx, q: str | None, incompleto: bool | None, situacao: str | None = None):
-    f = [Tomador.tenant_id == ctx.tenant_id]
+    f = [Tomador.tenant_id == ctx.tenant_id, Tomador.so_clientes()]
     if situacao in ("ativos", "inativos"):
         f.append(Tomador.ativo.is_(situacao == "ativos"))
     if q:
@@ -332,6 +341,9 @@ def _validar_tomador(dados: TomadorIn) -> None:
 def _dados_tomador(dados: TomadorIn) -> dict:
     """Listas viram JSON; o telefone principal acompanha o 1º da lista; só um contato principal."""
     d = dados.model_dump(mode="json")
+    for k in ("modelo_nh_id", "modelo_nd_id"):  # PUT sem o modelo não apaga o que já está escolhido
+        if k not in dados.model_fields_set:
+            d.pop(k)
     if d["telefones"]:
         d["telefone"] = d["telefones"][0]["numero"]
     if d["contatos"]:
@@ -346,6 +358,10 @@ def _dados_tomador(dados: TomadorIn) -> dict:
 @router.post("/tomadores", response_model=TomadorOut)
 def criar_tomador(dados: TomadorIn, ctx: Operador):
     _validar_tomador(dados)
+    modelos_nota.validar_do_cliente(ctx.db, ctx.tenant_id, dados.modelo_nh_id, dados.modelo_nd_id)
+    if pr := _prospect_do_documento(ctx, dados.cpf_cnpj):
+        raise HTTPException(409, f"Este CPF/CNPJ é do prospect {pr.nome} (Comercial › Prospects). Converta-o em cliente "
+                                 "em vez de cadastrar de novo.")
     t = Tomador(tenant_id=ctx.tenant_id, **_dados_tomador(dados))
     ctx.db.add(t)
     try:
@@ -357,6 +373,21 @@ def criar_tomador(dados: TomadorIn, ctx: Operador):
     return _tomador_out(ctx, t)
 
 
+def _prospect_do_documento(ctx, doc: str | None) -> Tomador | None:
+    d = so_digitos(doc)
+    if not d:
+        return None
+    return ctx.db.scalar(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == d,
+                                               Tomador.eh_prospect.is_(True)))
+
+
+@router.get("/tomadores/prospect-do-documento")
+def prospect_do_documento(ctx: Ctx, doc: str):
+    """Cadastro de cliente novo: o CPF/CNPJ já é de um prospect? A tela oferece converter (nunca duplica)."""
+    t = _prospect_do_documento(ctx, doc)
+    return {"id": t.id, "nome": t.nome} if t else None
+
+
 @router.get("/tomadores/exportar")
 def exportar_tomadores(ctx: Ctx):
     wb = Workbook()
@@ -365,7 +396,7 @@ def exportar_tomadores(ctx: Ctx):
     cab = ["Tipo", "Nome", "CPF/CNPJ", "IM", "IE", "Logradouro", "Número", "Complemento", "Bairro", "Cidade", "UF",
            "CEP", "E-mails", "Telefone", "Observações"]
     ws.append(cab)
-    for t in ctx.db.scalars(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id).order_by(Tomador.nome)):
+    for t in ctx.db.scalars(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.so_clientes()).order_by(Tomador.nome)):
         ws.append([t.tipo, t.nome, t.cpf_cnpj, t.im, t.ie, t.logradouro, t.numero, t.complemento, t.bairro, t.cidade,
                    t.uf, t.cep, "; ".join(t.emails or []), t.telefone, t.observacoes])
     buf = io.BytesIO()
@@ -400,7 +431,7 @@ async def importar_tomadores(ctx: Operador, arquivo: UploadFile = File(...)):
                 return str(v).strip() if v not in (None, "") else None
         return None
 
-    criados = atualizados = ignorados = 0
+    criados = atualizados = ignorados = prospects = 0
     for row in linhas[1:]:
         nome_t = col(row, "nome", "razão social", "razao social")
         doc = so_digitos(col(row, "cpf/cnpj", "cpf_cnpj", "documento"))
@@ -408,6 +439,9 @@ async def importar_tomadores(ctx: Operador, arquivo: UploadFile = File(...)):
             ignorados += 1
             continue
         t = ctx.db.scalar(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == doc)) if doc else None
+        if t is not None and t.eh_prospect:  # prospect não vira cliente pela planilha: converte-se no Comercial
+            prospects += 1
+            continue
         if t is None:
             t = Tomador(tenant_id=ctx.tenant_id, tipo="PF" if len(doc) == 11 else "PJ", nome=nome_t, cpf_cnpj=doc or None, emails=[])
             ctx.db.add(t)
@@ -430,18 +464,20 @@ async def importar_tomadores(ctx: Operador, arquivo: UploadFile = File(...)):
         from app.controle import cadastro
 
         cadastro.ligar_todos()
-    return Mensagem(mensagem=f"{criados} clientes novos, {atualizados} atualizados, {ignorados} linhas ignoradas.")
+    extra = f" {prospects} linha(s) são de prospects: converta-os em Comercial › Prospects." if prospects else ""
+    return Mensagem(mensagem=f"{criados} clientes novos, {atualizados} atualizados, {ignorados} linhas ignoradas.{extra}")
 
 
 @router.get("/tomadores/{tid}", response_model=TomadorOut)
 def ler_tomador(tid: int, ctx: Ctx):
-    return _tomador_out(ctx, _do_tenant(ctx, Tomador, tid))
+    return _tomador_out(ctx, _cliente_do_tenant(ctx, tid))
 
 
 @router.put("/tomadores/{tid}", response_model=TomadorOut)
 def salvar_tomador(tid: int, dados: TomadorIn, ctx: Operador):
-    t = _do_tenant(ctx, Tomador, tid)
+    t = _cliente_do_tenant(ctx, tid)
     _validar_tomador(dados)
+    modelos_nota.validar_do_cliente(ctx.db, ctx.tenant_id, dados.modelo_nh_id, dados.modelo_nd_id)
     antes = audit.snapshot(t)
     for k, v in _dados_tomador(dados).items():
         setattr(t, k, v)
@@ -464,7 +500,7 @@ def dependencias_tomador(tid: int, ctx: Ctx):
     """O que está ligado ao cliente (para a tela mostrar antes de excluir) e se algo impede a exclusão."""
     from app.modules.faturamento import exclusao
 
-    return exclusao.dependencias(ctx.db, _do_tenant(ctx, Tomador, tid))
+    return exclusao.dependencias(ctx.db, _cliente_do_tenant(ctx, tid))
 
 
 @router.delete("/tomadores/{tid}", response_model=Mensagem)
@@ -473,7 +509,7 @@ def excluir_tomador(tid: int, ctx: Admin, tudo: bool = False):
     fatura, nunca: é histórico fiscal (inative o cliente)."""
     from app.modules.faturamento import exclusao
 
-    t = _do_tenant(ctx, Tomador, tid)
+    t = _cliente_do_tenant(ctx, tid)
     if _no_admin_mayacorp():
         from app.controle import cadastro
 
@@ -497,7 +533,7 @@ def excluir_tomador(tid: int, ctx: Admin, tudo: bool = False):
 
 @router.get("/tomadores/{tid}/notas", response_model=list[NfseOut])
 def notas_do_tomador(tid: int, ctx: Ctx):
-    _do_tenant(ctx, Tomador, tid)
+    _cliente_do_tenant(ctx, tid)
     q = select(Nfse).where(Nfse.tomador_id == tid).order_by(Nfse.data_emissao.desc()).limit(200)
     return [_nfse_out(n) for n in ctx.db.scalars(q)]
 
@@ -521,7 +557,7 @@ def _validar_parametro(ctx, dados: ParametroFiscalIn) -> None:
     if dados.escopo == "tomador":
         if not dados.tomador_id:
             raise HTTPException(400, "Regra por cliente precisa do cliente.")
-        _do_tenant(ctx, Tomador, dados.tomador_id)
+        _cliente_do_tenant(ctx, dados.tomador_id)
     for campo, tam in (("nbs", 9), ("class_trib", 6), ("ind_operacao", 6)):
         v = so_digitos(getattr(dados, campo))
         if getattr(dados, campo) and len(v) != tam:

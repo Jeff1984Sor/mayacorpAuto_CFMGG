@@ -95,7 +95,10 @@ def partes_do_recebimento(fat: Fatura, recebido: Decimal, itens: list[FaturaItem
     por_caso: dict[int | None, Decimal] = {}
     for i in itens:
         por_caso[i.caso_id] = por_caso.get(i.caso_id, ZERO) + (i.valor or ZERO)
-    if not por_caso or sum(por_caso.values(), ZERO) <= 0:
+    # desconto sem caso (ex.: limite da regra do contrato, faturamento/limites.py) não vira fatia negativa: ele já
+    # está abatido do recebido, que é dividido só entre as partes de valor positivo
+    por_caso = {k: v for k, v in por_caso.items() if v > 0}
+    if not por_caso:
         por_caso = {None: Decimal(1)}
     chaves = list(por_caso)
     partes = []

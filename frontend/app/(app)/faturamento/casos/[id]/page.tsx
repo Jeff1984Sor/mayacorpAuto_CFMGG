@@ -17,6 +17,7 @@ import { casoParaIn, normalizarCampos, useProfissionais } from "@/components/fat
 import { AreaBadge, DetalhesCaso } from "@/components/faturamento/ficha-caso";
 import { DespesaDialog, LancarRecibosDialog } from "@/components/faturamento/despesas-ia";
 import { EnriquecerIA, erroHoras, HorasInput, minutosDe } from "@/components/faturamento/horas-input";
+import { AvisoPeriodo, useDataFechada } from "@/components/faturamento/periodo-aberto";
 import { TarefasCaso } from "@/components/faturamento/tarefas";
 import { RegrasCobranca } from "@/components/faturamento/regras";
 import { ProcessoDoCaso } from "@/components/tribunais/processo-do-caso";
@@ -109,6 +110,7 @@ function HorasForm({
           corpo={() => ({ tipo: "timesheet", texto: f.descricao, caso_id: casoId, minutos: minutosDe(f.horas) })}
         />
       </Field>
+      <AvisoPeriodo profissionalId={f.profissional_id ? Number(f.profissional_id) : null} data={f.data} className="sm:col-span-12" />
     </div>
   );
 }
@@ -146,6 +148,11 @@ function Timesheet({ caso }: { caso: CasoOut }) {
   }, [usuario, f.profissional_id]);
   /* eslint-enable react-hooks/set-state-in-effect */
   const invalidar = () => qc.invalidateQueries({ queryKey: ["fat"] });
+  // período de lançamento (Configurações › Faturamento): avisa antes de o servidor recusar
+  const fechadoNovo = useDataFechada(f.profissional_id ? Number(f.profissional_id) : null, f.data);
+  const fechadoEdAntes = useDataFechada(editar?.profissional_id, editar?.data ?? "");
+  const fechadoEdNovo = useDataFechada(fe.profissional_id ? Number(fe.profissional_id) : null, fe.data);
+  const fechadoEd = fechadoEdAntes ?? fechadoEdNovo;
   const criar = useMutation({
     mutationFn: () => api.post(`/faturamento/casos/${caso.id}/timesheet`, corpoHoras(f)),
     onSuccess: () => {
@@ -183,7 +190,7 @@ function Timesheet({ caso }: { caso: CasoOut }) {
           onSubmit={(e) => {
             e.preventDefault();
             setTentou(true);
-            const erro = validarHoras(f);
+            const erro = validarHoras(f) ?? fechadoNovo;
             if (erro) return toast.error(erro);
             criar.mutate();
           }}
@@ -277,7 +284,7 @@ function Timesheet({ caso }: { caso: CasoOut }) {
         onSubmit={(e) => {
           e.preventDefault();
           setTentouEd(true);
-          const erro = validarHoras(fe);
+          const erro = validarHoras(fe) ?? fechadoEd;
           if (erro) return toast.error(erro);
           salvar.mutate();
         }}

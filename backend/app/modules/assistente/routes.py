@@ -113,7 +113,7 @@ def _referencias(ctx, tela: str) -> dict:
                                           "andamentos": [{"data": str(a.data), "tipo": a.tipo.value, "titulo": a.titulo,
                                                           "prazo": str(a.prazo or ""), "concluido": a.concluido} for a in c.andamentos[:30]]}
     if tela.startswith("/cadastros/clientes"):
-        ref["clientes"] = [{"id": x.id, "nome": x.nome} for x in db.scalars(select(Tomador).where(Tomador.tenant_id == t).order_by(Tomador.nome).limit(300))]
+        ref["clientes"] = [{"id": x.id, "nome": x.nome} for x in db.scalars(select(Tomador).where(Tomador.tenant_id == t, Tomador.so_clientes()).order_by(Tomador.nome).limit(300))]
     return ref
 
 

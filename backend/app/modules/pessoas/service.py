@@ -78,7 +78,7 @@ def clientes_de(db: Session, pessoa_ids) -> dict[int, int]:
     from app.modules.rpa_nfse.models import Tomador
 
     ids = {i for i in pessoa_ids if i}
-    return dict(db.execute(select(Tomador.pessoa_id, Tomador.id).where(Tomador.pessoa_id.in_(ids))).all()) if ids else {}
+    return dict(db.execute(select(Tomador.pessoa_id, Tomador.id).where(Tomador.pessoa_id.in_(ids), Tomador.so_clientes())).all()) if ids else {}
 
 
 def por_documento(db: Session, tenant_id: int, doc: str | None, exceto_id: int | None = None,
@@ -173,7 +173,8 @@ def ligar_cliente_pelo_documento(db: Session, tenant_id: int, doc: str | None) -
     if len(d) not in (11, 14):
         return None
     db.flush()  # a procura abaixo enxerga a pessoa que acabou de receber o documento
-    t = db.scalar(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.cpf_cnpj == d, Tomador.pessoa_id.is_(None))
+    t = db.scalar(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.cpf_cnpj == d, Tomador.pessoa_id.is_(None),
+                                    Tomador.so_clientes())
                   .order_by(Tomador.id).limit(1))
     if t is None:
         return None

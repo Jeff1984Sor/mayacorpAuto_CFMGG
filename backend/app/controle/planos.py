@@ -22,6 +22,7 @@ RECURSOS: dict[str, str] = {
     "rh_ferias": "Férias e ausências, benefícios e onboarding",
     "rh_ponto": "Ponto e jornada",
     "rh_talentos": "Desempenho, recrutamento e treinamentos",
+    "crm": "Comercial (CRM): prospects, funil de oportunidades, atividades, propostas de honorários e indicadores",
 }
 
 # robôs feitos sob medida, liberados cliente a cliente na ficha do admin (Clientes › Ficha › Robôs liberados)
@@ -33,11 +34,11 @@ ROBOS: dict[str, str] = {
 PADRAO = [
     # nome, mensal, anual (2 meses grátis), usuários, notas/mês, recursos
     ("Solo", "119", "1190", 1, 20, ["gestao", "partes", "relatorios", "claude"]),
-    ("Escritório", "279", "2790", 5, 100, ["gestao", "partes", "boletos", "relatorios", "comissoes", "conciliacao", "claude", "rh", "equipamentos"]),
+    ("Escritório", "279", "2790", 5, 100, ["gestao", "partes", "boletos", "relatorios", "comissoes", "conciliacao", "claude", "rh", "equipamentos", "crm"]),
     ("Pro", "549", "5490", 15, 500, ["gestao", "partes", "automacoes", "contador", "boletos", "relatorios", "comissoes", "conciliacao", "claude",
-                                       "rh", "equipamentos", "rh_ferias", "rh_ponto", "rh_talentos"]),
+                                       "rh", "equipamentos", "rh_ferias", "rh_ponto", "rh_talentos", "crm"]),
     ("Ilimitado", "990", "9900", 30, None, ["gestao", "partes", "automacoes", "contador", "boletos", "relatorios", "comissoes", "conciliacao",
-                                             "claude", "rh", "equipamentos", "rh_ferias", "rh_ponto", "rh_talentos"]),
+                                             "claude", "rh", "equipamentos", "rh_ferias", "rh_ponto", "rh_talentos", "crm"]),
 ]
 
 

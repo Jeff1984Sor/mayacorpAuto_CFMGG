@@ -19,6 +19,7 @@ import { ROTULO_TIPO_REGRA, type RegraOut, type TipoRegra } from "@/lib/faturame
 import { data, moeda } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { SaldosRegraCard } from "./limites-regra";
 import { RegraDialog } from "./regra-dialog";
 
 const ICONE: Record<TipoRegra, React.ComponentType<{ className?: string }>> = { fixo: CalendarDays, recorrente: Repeat, hora: Timer };
@@ -80,6 +81,7 @@ function CardRegra({ r, onEditar, onExcluir, podeEditar }: { r: RegraOut; onEdit
           </dd>
         </div>
       </dl>
+      {r.tipo === "hora" && <SaldosRegraCard regra={r} />}
     </motion.article>
   );
 }

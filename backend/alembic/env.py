@@ -6,6 +6,7 @@ import app.core.models  # noqa: F401  (registra os modelos)
 import app.comunicador.models  # noqa: F401
 import app.modules.boletos.models  # noqa: F401
 import app.modules.comissoes.models  # noqa: F401
+import app.modules.crm.models  # noqa: F401
 import app.modules.rh.models  # noqa: F401
 import app.modules.equipamentos.models  # noqa: F401
 import app.modules.rh_ausencias.models  # noqa: F401

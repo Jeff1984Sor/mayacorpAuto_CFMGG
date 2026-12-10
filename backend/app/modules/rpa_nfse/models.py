@@ -188,10 +188,28 @@ class Tomador(Base, Timestamped):
     campos_nota: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     # Regra de retenção de impostos só deste cliente: sem | com | gross_up (vazio = a do escritório) — faturamento/retencao.py
     regra_retencao: Mapped[str | None] = mapped_column(String(10))
+    # Modelo do PDF da NH e da ND deste cliente (fat_modelo_nota); vazio = o padrão do tipo (faturamento/modelos_nota.py)
+    modelo_nh_id: Mapped[int | None] = mapped_column(Integer)
+    modelo_nd_id: Mapped[int | None] = mapped_column(Integer)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # inativo: some das listas de escolha
     # O cliente é uma parte: a Pessoa dele no cadastro único (1:1). Preenchido sozinho antes de todo flush (abaixo);
     # o id do cliente é o "código do cliente" que aparece na Pessoa.
     pessoa_id: Mapped[int | None] = mapped_column(ForeignKey("trb_pessoa.id"))
+    # Comercial (app/modules/crm): o prospect é este mesmo cadastro com a marca ligada. Enquanto for prospect, não
+    # aparece como cliente em lugar nenhum (`Tomador.so_clientes()`) e nada é faturado para ele (`_prospect_nao_fatura`).
+    # "Converter em cliente" desliga a marca e grava quando e quem; cliente nunca volta a ser prospect sozinho.
+    eh_prospect: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), index=True)
+    prospect_origem: Mapped[str | None] = mapped_column(String(20))  # indicacao | site | evento | linkedin | ...
+    prospect_responsavel_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
+    prospect_segmento: Mapped[str | None] = mapped_column(String(100))
+    prospect_desde: Mapped[date | None] = mapped_column(Date)  # entrou no comercial
+    convertido_em: Mapped[date | None] = mapped_column(Date)  # virou cliente (indicadores do comercial)
+    convertido_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
+
+    @staticmethod
+    def so_clientes():
+        """Condição das listas e escolhas de cliente: prospect fica de fora (o ponto único do isolamento)."""
+        return Tomador.eh_prospect.is_(false())
 
     __table_args__ = (UniqueConstraint("tenant_id", "cpf_cnpj", name="uq_tomador_tenant_doc"),
                       UniqueConstraint("pessoa_id", name="uq_tomador_pessoa_id"))
@@ -473,3 +491,29 @@ def _cliente_tem_pessoa(session, _contexto, _instancias) -> None:
         from app.modules.pessoas import service
 
         service.sincronizar_clientes(session, alvo)
+
+
+# tabelas de faturamento com tomador_id: nenhuma aceita um prospect (contrato, pagador, fatura, NFS-e e boleto)
+_FATURAVEIS = frozenset({"fat_contrato", "fat_contrato_pagador", "fatura", "nfse", "bol_boleto"})
+
+
+class ProspectNaoFatura(Exception):
+    """Contrato, pagador, fatura, NFS-e ou boleto apontando para um prospect. As rotas respondem 409 (main.py)."""
+
+    def __init__(self, nome: str):
+        super().__init__(f"{nome} ainda é um prospect. Converta o prospect em cliente antes (Comercial › Prospects).")
+
+
+@event.listens_for(Session, "before_flush")
+def _prospect_nao_fatura(session, _contexto, _instancias) -> None:
+    """Ponto único do isolamento no faturamento: qualquer tela, importação ou robô que tente gravar um contrato,
+    pagador, fatura, NFS-e ou boleto de um prospect é recusado antes de chegar ao banco."""
+    ids = {o.tomador_id for o in (*session.new, *session.dirty)
+           if getattr(o, "__tablename__", None) in _FATURAVEIS and getattr(o, "tomador_id", None)}
+    if not ids:
+        return
+    with session.no_autoflush:
+        for tid in ids:
+            t = session.get(Tomador, tid)
+            if t is not None and t.eh_prospect:
+                raise ProspectNaoFatura(t.nome)

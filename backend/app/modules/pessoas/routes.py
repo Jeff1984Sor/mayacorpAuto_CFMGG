@@ -424,7 +424,8 @@ def listar(ctx: Ctx, q: str | None = None, tipo: str | None = None, eh_cliente: 
     if ativo is not None:
         sel = sel.where(Pessoa.ativo == ativo)
     if eh_cliente is not None:
-        de_cliente = select(Tomador.pessoa_id).where(Tomador.tenant_id == ctx.tenant_id, Tomador.pessoa_id.is_not(None))
+        de_cliente = select(Tomador.pessoa_id).where(Tomador.tenant_id == ctx.tenant_id, Tomador.pessoa_id.is_not(None),
+                                                    Tomador.so_clientes())
         sel = sel.where(Pessoa.id.in_(de_cliente) if eh_cliente else Pessoa.id.not_in(de_cliente))
     if eh_advogado is not None:
         de_adv = select(Advogado.pessoa_id).where(Advogado.tenant_id == ctx.tenant_id)
@@ -432,7 +433,7 @@ def listar(ctx: Ctx, q: str | None = None, tipo: str | None = None, eh_cliente: 
     colunas = {
         "nome": ordem_.texto(Pessoa.nome_normalizado), "cpf_cnpj": func.coalesce(Pessoa.cnpj, Pessoa.cpf, Pessoa.documento_parcial),
         "tipo_pessoa_nome": case(ROTULOS["tipo_pessoa"], value=Pessoa.tipo_pessoa, else_=Pessoa.tipo_pessoa), "ativo": Pessoa.ativo,
-        "cliente_id": select(Tomador.id).where(Tomador.pessoa_id == Pessoa.id).limit(1).correlate(Pessoa).scalar_subquery(),
+        "cliente_id": select(Tomador.id).where(Tomador.pessoa_id == Pessoa.id, Tomador.so_clientes()).limit(1).correlate(Pessoa).scalar_subquery(),
     }
     todas = list(ctx.db.scalars(ordem_.ordenar(sel, ordem, colunas, [Pessoa.nome, Pessoa.id])))
     if cidade or uf:  # endereços ficam em lista: o filtro é feito aqui

@@ -36,6 +36,7 @@ import { useProfissionais } from "@/components/faturamento/dialogos";
 import { EnriquecerIA, erroHoras, HorasInput, minutosDe } from "@/components/faturamento/horas-input";
 import { useEmitirNfse } from "@/components/faturamento/emitir";
 import { IaBadge, IaGauge } from "@/components/faturamento/ia-score";
+import { ResumosLimites } from "@/components/faturamento/limites-regra";
 import { CamposDaFatura } from "@/components/faturamento/campos-nota";
 import { PreviaRetencao } from "@/components/faturamento/regra-retencao";
 import { HistoricoVersoes } from "@/components/faturamento/revisao-versoes";
@@ -1021,6 +1022,8 @@ export default function RevisaoPage() {
                             <div className="mb-1 flex flex-wrap items-center gap-1.5">
                               <Pill tom={COR_TIPO[i.tipo] ?? "neutral"}>{rotuloTipoItem(i.tipo)}</Pill>
                               {i.manual && <Pill tom="info">manual</Pill>}
+                              {i.automatico && <Pill tom="info">automático (limites da regra)</Pill>}
+                              {i.oculto && <Pill tom="neutral">não sai na NH</Pill>}
                               {i.parcela && <span className="text-[11px] text-muted-foreground">parcela {i.parcela}</span>}
                               {i.profissional && <span className="text-[11px] text-muted-foreground">· {i.profissional}</span>}
                               {alerta && (
@@ -1110,6 +1113,13 @@ export default function RevisaoPage() {
               </div>
             )}
           </section>
+
+          {/* limites da regra por hora: banco de horas, crédito do cliente e faturado × limite/estimativa */}
+          {!!r.limites?.length && (
+            <div className="card-surface p-4">
+              <ResumosLimites resumos={r.limites} />
+            </div>
+          )}
 
           {/* regra de retenção do cliente: bruto, tributos retidos e o que o cliente paga */}
           <PreviaRetencao previa={r.retencao} className="card-surface" />

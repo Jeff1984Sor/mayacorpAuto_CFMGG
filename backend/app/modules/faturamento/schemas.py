@@ -482,6 +482,39 @@ def validar_faixas(faixas: list[FaixaIn]) -> None:
             raise ValueError(f"Informe o percentual da faixa {n}.")
 
 
+def validar_limites(r) -> None:
+    """Limites da regra por hora: só na regra por hora; opções que não valem para o que foi ligado ficam vazias."""
+    if r.tipo != TipoRegra.hora:
+        r.limite_faturamento = r.limite_banco = r.limite_regra = False
+    if not r.limite_faturamento:
+        r.limite_minimo = r.limite_maximo = r.limite_excedente = r.limite_desconto = r.limite_complemento = None
+        r.limite_banco = False
+    else:
+        if r.limite_minimo is None and r.limite_maximo is None:
+            raise ValueError("Informe o valor mínimo, o valor máximo ou os dois (limites por faturamento).")
+        if r.limite_minimo is not None and r.limite_maximo is not None and r.limite_minimo > r.limite_maximo:
+            raise ValueError("O valor mínimo não pode ser maior que o valor máximo.")
+        if r.limite_maximo is None:
+            r.limite_excedente = r.limite_desconto = None
+        else:
+            r.limite_excedente = r.limite_excedente or "banco"
+            r.limite_desconto = (r.limite_desconto or "total") if r.limite_excedente == "desconto" else None
+        r.limite_complemento = (r.limite_complemento or "credito") if r.limite_minimo is not None else None
+        if r.limite_excedente != "banco":
+            r.limite_banco = False
+    if not r.limite_banco:
+        r.limite_banco_valor = None
+    elif r.limite_banco_valor is None:
+        raise ValueError("Informe o limite de crédito do banco de horas.")
+    if not r.limite_regra:
+        r.limite_regra_valor = r.limite_regra_modo = r.limite_regra_forma = None
+    else:
+        if r.limite_regra_valor is None:
+            raise ValueError("Informe o valor do limite para faturamento da regra.")
+        r.limite_regra_modo = r.limite_regra_modo or "limitar"
+        r.limite_regra_forma = (r.limite_regra_forma or "desconto") if r.limite_regra_modo == "limitar" else None
+
+
 class RegraIn(BaseModel):
     tipo: TipoRegra
     descricao: str = Field(min_length=2, max_length=4000)
@@ -496,6 +529,19 @@ class RegraIn(BaseModel):
     tabela_preco_id: int | None = None
     faixas_modo: str = Field(default="escalonada", pattern="^(escalonada|atingida)$")
     faixas: list[FaixaIn] = []  # só na regra por hora; vazio = cobra como sempre (tabela × cargo)
+    # limites da regra por hora (limites.py): tudo desligado = cobra como sempre
+    limite_faturamento: bool = False
+    limite_minimo: Decimal | None = Field(default=None, ge=0)
+    limite_maximo: Decimal | None = Field(default=None, gt=0)
+    limite_excedente: str | None = Field(default=None, pattern="^(banco|desconto)$")
+    limite_desconto: str | None = Field(default=None, pattern="^(total|zero|oculto)$")
+    limite_complemento: str | None = Field(default=None, pattern="^(credito|simples)$")
+    limite_banco: bool = False
+    limite_banco_valor: Decimal | None = Field(default=None, ge=0)
+    limite_regra: bool = False
+    limite_regra_valor: Decimal | None = Field(default=None, gt=0)
+    limite_regra_modo: str | None = Field(default=None, pattern="^(limitar|estimativa)$")
+    limite_regra_forma: str | None = Field(default=None, pattern="^(zero|oculto|desconto)$")
     ativo: bool = True
     observacao: str | None = None
 
@@ -505,6 +551,7 @@ class RegraIn(BaseModel):
             self.faixas, self.faixas_modo = [], "escalonada"
         elif self.faixas:
             validar_faixas(self.faixas)
+        validar_limites(self)
         if self.tipo in (TipoRegra.fixo, TipoRegra.recorrente) and not self.valor:
             raise ValueError("Informe o valor da cobrança.")
         if self.tipo == TipoRegra.fixo and not self.data_pagamento:
@@ -536,6 +583,19 @@ class RegraOut(Schema):
     tabela_preco_id: int | None
     faixas_modo: str = "escalonada"
     faixas: list[FaixaOut] = []
+    limite_faturamento: bool = False
+    limite_minimo: Decimal | None = None
+    limite_maximo: Decimal | None = None
+    limite_excedente: str | None = None
+    limite_desconto: str | None = None
+    limite_complemento: str | None = None
+    limite_banco: bool = False
+    limite_banco_valor: Decimal | None = None
+    limite_regra: bool = False
+    limite_regra_valor: Decimal | None = None
+    limite_regra_modo: str | None = None
+    limite_regra_forma: str | None = None
+    limites: dict | None = None  # saldos (banco/crédito) e faturado × limite/estimativa (limites.resumo)
     ativo: bool
     observacao: str | None
     resumo: str = ""  # "Mensal, todo dia 5 · 12 parcelas"
@@ -603,7 +663,9 @@ class ItemPendenteOut(BaseModel):
     valor_unitario: Decimal | None
     profissional: str | None
     aviso: str | None
-    detalhe: str | None = None  # regra por faixas: de onde veio o valor
+    detalhe: str | None = None  # regra por faixas / limites da regra: de onde veio o valor
+    automatico: bool = False  # linha dos limites da regra: entra sozinha, refeita sobre o que for escolhido
+    oculto: bool = False  # hora "não demonstrada" (limites): faturada, fora da NH
 
 
 class ContratoPendenteOut(BaseModel):
@@ -613,6 +675,7 @@ class ContratoPendenteOut(BaseModel):
     pagadores: list[PagadorOut] = []  # vazio = o próprio cliente paga
     total: Decimal
     itens: list[ItemPendenteOut]
+    limites: list[dict] = []  # regras com limites: saldos e faturado × limite/estimativa (limites.resumo)
 
 
 class ClientePendenteOut(BaseModel):
@@ -687,7 +750,9 @@ class RevisaoItemOut(Schema):
     valor_original: Decimal
     excluido: bool
     manual: bool
-    detalhe: str | None = None  # regra por faixas: de onde veio o valor
+    detalhe: str | None = None  # regra por faixas / limites da regra: de onde veio o valor
+    automatico: bool = False  # linha dos limites da regra (complemento, banco de horas, crédito, desconto)
+    oculto: bool = False  # hora "não demonstrada" na NH (limites da regra)
 
 
 class RevisaoResumoOut(BaseModel):
@@ -724,6 +789,7 @@ class RevisaoOut(RevisaoResumoOut):
     # prévia da regra de retenção (retencao.resumo_da_revisao): regra, lancado, bruto, gross_up, retencoes
     # {"IR": v...}, retencoes_total e liquido. Vazio na ND e em revisão concluída
     retencao: dict | None = None
+    limites: list[dict] = []  # regras com limites: saldos e faturado × limite/estimativa (limites.resumo)
 
 
 class RevisaoPatch(BaseModel):

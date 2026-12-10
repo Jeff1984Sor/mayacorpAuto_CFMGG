@@ -124,6 +124,9 @@ def test_trocar_senha(cliente):  # noqa: F811
     r = cliente.post("/api/auth/trocar-senha", headers=h, json={"senha_atual": "Cfme@2026", "nova_senha": "Nova@2026x"})
     assert r.status_code == 200
     assert cliente.post("/api/auth/login", json={"email": "visualizador@cfme.com.br", "senha": "Nova@2026x"}).status_code == 200
+    # devolve a senha de antes: os testes seguintes entram como visualizador com a senha do seed
+    r = cliente.post("/api/auth/trocar-senha", headers=h, json={"senha_atual": "Nova@2026x", "nova_senha": "Cfme@2026"})
+    assert r.status_code == 200, r.text
 
 
 def test_extrato_combinacao_de_duas_notas_no_meio_do_lote(cliente):  # noqa: F811

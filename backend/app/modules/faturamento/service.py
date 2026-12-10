@@ -145,16 +145,27 @@ class Pendente:
     origem_id: int | None = None  # timesheet ou despesa
     profissional_id: int | None = None
     faixa: dict | None = None  # regra por faixas (faixas.py): trechos do mês, texto e valor fixo que cobre as horas
+    limite: dict | None = None  # limites da regra (limites.py): valor antes do limite, texto, oculto, movimento
 
     @property
     def detalhe(self) -> str | None:
-        return (self.faixa or {}).get("texto")
+        partes = [t for t in ((self.faixa or {}).get("texto"), (self.limite or {}).get("texto")) if t]
+        return " · ".join(partes) or None
+
+    @property
+    def automatico(self) -> bool:
+        return self.tipo == "limite"
+
+    @property
+    def oculto(self) -> bool:
+        return bool((self.limite or {}).get("oculto"))
 
 
 @dataclass
 class ClientePendente:
     tomador: Tomador
     contratos: dict[int, list[Pendente]] = field(default_factory=lambda: defaultdict(list))
+    limites: dict[int, list[dict]] = field(default_factory=dict)  # contrato → resumo das regras com limites
 
     @property
     def total(self) -> Decimal:
@@ -199,8 +210,10 @@ def reservadas(db: Session, tenant_id: int, exceto_revisao: int | None = None) -
 
 def pendencias(db: Session, tenant_id: int, *, aba: str, de: date, ate: date, cliente_ids: list[int] | None = None,
                tipos: set[str] | None = None, contrato_ids: list[int] | None = None,
-               exceto_revisao: int | None = None) -> list[ClientePendente]:
-    """O que pode ser faturado no período, por cliente e contrato (fora o que já está em revisão)."""
+               exceto_revisao: int | None = None, com_limites: bool = True) -> list[ClientePendente]:
+    """O que pode ser faturado no período, por cliente e contrato (fora o que já está em revisão).
+    `com_limites`: aplica os limites das regras por hora como se tudo o que está pendente fosse faturado junto
+    (Itens a faturar); sem eles, os valores crus (a seleção recalcula os limites só sobre o escolhido)."""
     q = select(Contrato).where(Contrato.tenant_id == tenant_id, Contrato.ativo)
     if cliente_ids:
         q = q.where(Contrato.tomador_id.in_(cliente_ids))
@@ -288,6 +301,14 @@ def pendencias(db: Session, tenant_id: int, *, aba: str, de: date, ate: date, cl
 
             for p in faixas.pendentes(db, tenant_id, com_faixas, casos, por_id, de, ate, cobradas, cache):
                 add(por_id[p.contrato_id], p)
+        if com_limites:  # limites da regra por hora (limites.py), sobre o valor das horas já com as faixas
+            from app.modules.faturamento import limites
+
+            for cp in por_cliente.values():
+                for contrato_id, itens in cp.contratos.items():
+                    itens[:], resumos = limites.aplicar(db, itens)
+                    if resumos:
+                        cp.limites[contrato_id] = resumos
     return _ordenar(por_cliente)
 
 
@@ -318,7 +339,9 @@ def _grupos(contrato: Contrato, sel: list[Pendente]) -> list[list[Pendente]]:
         return [sel]
     grupos: dict[tuple, list[Pendente]] = {}
     for p in sel:
-        if p.faixa is not None and (modo == "cobranca" or p.faixa.get("caso") is None):
+        if p.limite and p.limite.get("regra"):
+            k = ("limites", p.limite["regra"])  # regra com limites: as horas e as linhas automáticas são um faturamento só
+        elif p.faixa is not None and (modo == "cobranca" or p.faixa.get("caso") is None):
             k = ("faixas", p.regra_id)  # tabela por faixas: as horas e o valor fixo da regra são uma cobrança só
         elif modo == "caso":
             k = ("caso", p.caso_id)
@@ -345,8 +368,10 @@ def criar_faturas(db: Session, tenant_id: int, contrato: Contrato, sel: list[Pen
     for grupo in _grupos(contrato, sel):
         if sum((p.valor for p in grupo), Decimal(0)) <= 0:
             # grupo zerado (ex.: só itens sem valor) não vira fatura; horas cobertas por um valor fixo de faixa
-            # já faturado ficam ligadas a ele (saem de Itens a faturar sem fatura nova)
-            absorvidas += faixas.absorver(db, grupo)
+            # já faturado ficam ligadas a ele (saem de Itens a faturar sem fatura nova); idem com o limite da regra esgotado
+            from app.modules.faturamento import limites
+
+            absorvidas += faixas.absorver(db, grupo) + limites.absorver(db, grupo)
             continue
         criadas += _criar_faturas_grupo(db, tenant_id, contrato, grupo, tipo, dias_vencimento=dias_vencimento,
                                         vencimento_na_emissao=vencimento_na_emissao, observacao=observacao,
@@ -411,11 +436,14 @@ def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: l
         db.add(fat)
         db.flush()
         for p, v in zip(sel, valores, strict=True):
+            chave_cobranca = p.chave if principal and (p.tipo in ("fixo", "recorrente") or p.chave.startswith("faixa:")) else None
+            if principal and p.tipo == "limite":  # limites da regra: uma linha de cada tipo por regra × fatura
+                chave_cobranca = f"{p.chave}:{fat.id}"
             item = FaturaItem(
                 fatura_id=fat.id, tipo=p.tipo, regra_id=p.regra_id, caso_id=p.caso_id, competencia=p.competencia,
-                chave_cobranca=p.chave if principal and (p.tipo in ("fixo", "recorrente") or p.chave.startswith("faixa:")) else None,
+                chave_cobranca=chave_cobranca,
                 data=p.data, descricao=p.descricao + cota, profissional=p.profissional, quantidade=p.quantidade,
-                valor_unitario=p.valor_unitario, valor=v, faixa=p.faixa)
+                valor_unitario=p.valor_unitario, valor=v, faixa=p.faixa, limite=p.limite)
             db.add(item)
             db.flush()
             # o valor fixo de faixa é do tipo "hora" mas não tem lançamento de origem (a chave única protege)
@@ -425,6 +453,10 @@ def _criar_faturas_grupo(db: Session, tenant_id: int, contrato: Contrato, sel: l
                 if not origem or origem.fatura_item_id:
                     raise RegraFaturamento(f"“{p.descricao[:60]}” já foi faturado ou excluído. Atualize a tela.")
                 origem.fatura_item_id = item.id
+        if principal:  # banco de horas e crédito do cliente: o extrato nasce com a fatura (limites.py)
+            from app.modules.faturamento import limites
+
+            limites.registrar_movimentos(db, fat, sel, revisao.id if revisao else None)
         from app.modules.faturamento import retencao
 
         retencao.aplicar(db, fat, contrato.tomador_id)  # regra de retenção; no gross up o valor sobe para o bruto
@@ -452,10 +484,14 @@ def _escolhidos(db, tenant_id, aba, de, ate, chaves, cliente_ids, tipos) -> list
     if not escolhidas:
         raise RegraFaturamento("Selecione ao menos um item.")
     saida = []
-    for cp in pendencias(db, tenant_id, aba=aba, de=de, ate=ate, cliente_ids=cliente_ids, tipos=tipos):
+    for cp in pendencias(db, tenant_id, aba=aba, de=de, ate=ate, cliente_ids=cliente_ids, tipos=tipos, com_limites=False):
         for contrato_id, itens in cp.contratos.items():
             sel = [p for p in itens if p.chave in escolhidas]
             if sel:
+                if aba != "despesas":  # os limites da regra valem sobre o que foi escolhido (as linhas vêm sozinhas)
+                    from app.modules.faturamento import limites
+
+                    sel = limites.aplicar(db, sel)[0]
                 saida.append((db.get(Contrato, contrato_id), sel))
     if not saida:
         raise RegraFaturamento("Os itens escolhidos não estão mais pendentes. Atualize a lista.")
@@ -491,14 +527,14 @@ def _item_de(p: Pendente, manual: bool = False) -> RevisaoItem:
                        parcela=p.parcela, data=p.data, descricao=p.descricao, profissional=p.profissional,
                        profissional_id=p.profissional_id,
                        quantidade=p.quantidade, valor_unitario=p.valor_unitario, valor=p.valor, valor_original=p.valor,
-                       origem_id=p.origem_id, manual=manual, faixa=p.faixa)
+                       origem_id=p.origem_id, manual=manual, faixa=p.faixa, limite=p.limite)
 
 
 def disponiveis_para_revisao(db: Session, rev: Revisao) -> list[Pendente]:
     """O que ainda está pendente no contrato e pode entrar nesta revisão."""
     ja = {i.chave for i in rev.itens if not i.excluido}
     dados = pendencias(db, rev.tenant_id, aba=rev.aba, de=date(1900, 1, 1), ate=max(rev.ate, date.today()),
-                       contrato_ids=[rev.contrato_id], exceto_revisao=rev.id)
+                       contrato_ids=[rev.contrato_id], exceto_revisao=rev.id, com_limites=False)
     return [p for cp in dados for itens in cp.contratos.values() for p in itens if p.chave not in ja]
 
 
@@ -514,7 +550,17 @@ def incluir_na_revisao(db: Session, rev: Revisao, chaves: list[str]) -> int:
         else:
             rev.itens.append(_item_de(p, manual=True))
         n += 1
+    _recalcular_limites(db, rev)
     return n
+
+
+def _recalcular_limites(db: Session, rev: Revisao | None) -> None:
+    """Limites da regra por hora: a revisão mostra o cálculo refeito a cada alteração (limites.py)."""
+    if rev is None:
+        return
+    from app.modules.faturamento import limites
+
+    limites.recalcular_revisao(db, rev)
 
 
 def regra_hora_do_caso(db: Session, caso: Caso) -> RegraCobranca | None:
@@ -571,6 +617,7 @@ def adicionar_horas(db: Session, rev: Revisao, *, caso_id: int, profissional_id:
         item = _item_de(p, manual=True)
         rev.itens.append(item)
         db.flush()
+        _recalcular_limites(db, rev)
         return item
     vh = valor_hora if valor_hora is not None else valor_hora_do_caso(db, caso, profissional_id)
     if vh is None:
@@ -585,9 +632,10 @@ def adicionar_horas(db: Session, rev: Revisao, *, caso_id: int, profissional_id:
     prof = db.get(Usuario, profissional_id)
     item = RevisaoItem(chave=f"ts:{ts.id}", tipo="hora", caso_id=caso.id, data=data, descricao=descricao,
                        profissional=prof.nome if prof else None, profissional_id=profissional_id, quantidade=horas, valor_unitario=vh, valor=valor,
-                       valor_original=valor, origem_id=ts.id, manual=True)
+                       valor_original=valor, origem_id=ts.id, manual=True, regra_id=regra.id if regra else None)
     rev.itens.append(item)
     db.flush()
+    _recalcular_limites(db, rev)
     return item
 
 
@@ -636,10 +684,15 @@ def alterar_item(db: Session, item: RevisaoItem, *, descricao: str | None = None
         item.valor = valor
     if excluido is not None:
         item.excluido = excluido
+    if item.tipo == "hora" and item.limite and (valor is not None or quantidade is not None):
+        item.limite = {**item.limite, "base": str(item.valor)}  # o valor digitado vira a base dos limites da regra
+    if quantidade is not None or valor is not None or excluido is not None:
+        _recalcular_limites(db, item.revisao)
 
 
 def remover_item(db: Session, item: RevisaoItem, apagar_lancamento: bool) -> None:
     """Tira da fatura. Horas/despesas podem também ser apagadas do caso; parcelas de regra voltam a ficar pendentes."""
+    rev = item.revisao
     if item.tipo == "avulso":
         db.delete(item)
         return
@@ -648,15 +701,27 @@ def remover_item(db: Session, item: RevisaoItem, apagar_lancamento: bool) -> Non
         origem = db.get(modelo, item.origem_id)
         if origem and not origem.fatura_item_id:
             db.delete(origem)
+        if rev is not None and item in rev.itens:
+            rev.itens.remove(item)
         db.delete(item)
+        _recalcular_limites(db, rev)
         return
     item.excluido = True
+    _recalcular_limites(db, rev)
 
 
 def aprovar(db: Session, rev: Revisao, usuario: Usuario, *, dias_vencimento: int,
             vencimento_na_emissao: bool) -> list[Fatura]:
     if rev.status != StatusRevisao.em_revisao:
         raise RegraFaturamento("Esta revisão já foi concluída.")
+    from app.modules.faturamento import limites
+
+    total_antes = sum((i.valor for i in rev.itens if not i.excluido), Decimal(0))
+    limites.recalcular_revisao(db, rev)  # limites da regra com os saldos de agora (o que vale é gravado na fatura)
+    total_depois = sum((i.valor for i in rev.itens if not i.excluido), Decimal(0))
+    if total_depois != total_antes:
+        rev.evento(f"Limites da regra recalculados na aprovação (saldos atualizados): total {total_antes} → "
+                   f"{total_depois}.", usuario.nome)
     ativos = [i for i in rev.itens if not i.excluido]
     if not ativos:
         raise RegraFaturamento("Não sobrou nenhum item: descarte a revisão.")
@@ -666,7 +731,9 @@ def aprovar(db: Session, rev: Revisao, usuario: Usuario, *, dias_vencimento: int
     sel = [Pendente(chave=i.chave, tipo=i.tipo, contrato_id=rev.contrato_id, caso_id=i.caso_id, data=i.data,
                     descricao=i.descricao, valor=i.valor, regra_id=i.regra_id, competencia=i.competencia,
                     parcela=i.parcela, quantidade=i.quantidade, valor_unitario=i.valor_unitario,
-                    profissional=i.profissional, origem_id=i.origem_id, faixa=i.faixa) for i in ativos]
+                    profissional=i.profissional, origem_id=i.origem_id, faixa=i.faixa,
+                    limite={**i.limite, "mov": limites.mov_aprovado(i)} if i.tipo == "limite" and i.limite else i.limite)
+           for i in ativos]
     tipo = TipoFatura.despesas if rev.aba == "despesas" else TipoFatura.honorarios
     fats = criar_faturas(db, rev.tenant_id, rev.contrato, sel, tipo, dias_vencimento=dias_vencimento,
                          vencimento_na_emissao=vencimento_na_emissao, observacao=rev.observacao, revisao=rev)
@@ -739,8 +806,8 @@ def _descricao(contrato: Contrato, itens: list[Pendente], tipo: TipoFatura, cota
             return f"Reembolso de despesas{parte}"
         return f"Reembolso de despesas — contrato #{contrato.numero} {contrato.nome}{parte}"
     linhas = [f"{servico} — {contrato.nome}{parte}" if com_contrato else f"{servico}{parte}"]
-    horas = [p for p in itens if p.tipo == "hora"]
-    outros = [p for p in itens if p.tipo != "hora"]
+    horas = [p for p in itens if p.tipo == "hora" and not p.oculto]  # horas "não demonstradas" (limites) ficam fora
+    outros = [p for p in itens if p.tipo not in ("hora", "limite")]
     linhas += [f"- {p.descricao}" for p in outros]
     if horas:
         total_h = sum((p.quantidade or 0 for p in horas), Decimal(0))
@@ -785,7 +852,7 @@ def discriminacao_nfse(db: Session, fat: Fatura) -> str:
         RegraCobranca.id.in_({i.regra_id for i in itens if i.regra_id})))}
     rotulo = {"fixo": "Honorários fixos", "recorrente": "Honorários mensais"}
     for i in itens:
-        if i.tipo in ("hora", "despesa"):
+        if i.tipo in ("hora", "despesa", "limite"):  # limites da regra (complemento, desconto...) já estão no valor
             continue
         if com_regra or not i.regra_id:  # avulso não tem regra: o texto dele é o que foi digitado
             texto = i.descricao.split(" · Caso #")[0] if com_titulo else i.descricao
@@ -794,7 +861,7 @@ def discriminacao_nfse(db: Session, fat: Fatura) -> str:
         linhas.append(f"- {texto}")
     por_regra: dict[int | None, list] = {}
     for i in itens:
-        if i.tipo == "hora":
+        if i.tipo == "hora" and not (getattr(i, "limite", None) or {}).get("oculto"):  # "não demonstradas" ficam fora
             por_regra.setdefault(i.regra_id, []).append(i)
     for rid, grupo in por_regra.items():
         total_h = sum((i.quantidade or 0 for i in grupo), Decimal(0)).quantize(Decimal("0.01"))
@@ -826,6 +893,9 @@ def cancelar(db: Session, fat: Fatura, motivo: str) -> list[Fatura]:
 
 
 def _cancelar_uma(db: Session, fat: Fatura, motivo: str) -> None:
+    from app.modules.faturamento import limites
+
+    limites.estornar(db, fat, motivo)  # banco de horas e crédito do cliente: o estorno dos movimentos desta fatura
     for item in list(getattr(fat, "itens", []) or []):
         for modelo in (Timesheet, Despesa):
             for obj in db.scalars(select(modelo).where(modelo.fatura_item_id == item.id)):

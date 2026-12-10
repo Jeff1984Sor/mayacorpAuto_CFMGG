@@ -317,8 +317,12 @@ class Migrador:
         if doc:
             t = self.db.scalar(select(Tomador).where(Tomador.tenant_id == self.t, Tomador.cpf_cnpj == doc))
             if t is not None:
+                # o sistema anterior já faturava para ele: o prospect do Comercial vira cliente (nunca duplica)
+                from app.modules.crm import service as crm
+
+                crm.converter_automatico(self.db, t, "migração do sistema anterior")
                 return t
-        for t in self.db.scalars(select(Tomador).where(Tomador.tenant_id == self.t).order_by(Tomador.id)):
+        for t in self.db.scalars(select(Tomador).where(Tomador.tenant_id == self.t, Tomador.so_clientes()).order_by(Tomador.id)):
             if chave_nome(t.nome) == chave and (not doc or not t.cpf_cnpj):
                 return t
         return None

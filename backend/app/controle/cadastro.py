@@ -136,8 +136,13 @@ def ligar(db, tenant_id: int, c: Cliente):
     t = db.scalar(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.cpf_cnpj == doc)) if doc else None
     if t is not None and de_outro(c, t.id):
         return None
+    if t is not None and t.eh_prospect:  # o prospect do comercial da MayaCorp virou cliente de verdade
+        from app.modules.crm import service as crm
+
+        crm.converter_automatico(db, t, "cliente cadastrado no admin")
     if t is None:
-        homonimos = db.scalars(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.nome == c.nome)
+        homonimos = db.scalars(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.nome == c.nome,
+                                                     Tomador.so_clientes())
                                .order_by(Tomador.id))
         # pelo nome só quando os documentos não brigam (um dos dois está vazio) e o cadastro não é de outro cliente
         t = next((x for x in homonimos if not (doc and x.cpf_cnpj) and not de_outro(c, x.id)), None)
@@ -207,6 +212,10 @@ def gravar(db, tenant_id: int, c: Cliente, dados: dict):
         t = db.scalar(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.cpf_cnpj == doc)) if doc else None
         if t is not None and de_outro(c, t.id):
             raise ValueError(f"Já existe o cliente {de_outro(c, t.id).nome} com este CNPJ/CPF.")
+        if t is not None and t.eh_prospect:
+            from app.modules.crm import service as crm
+
+            crm.converter_automatico(db, t, "cliente cadastrado no admin")
         if t is None:
             t = Tomador(tenant_id=tenant_id, emails=[], enderecos=[], contatos=[], telefones=[])
             db.add(t)

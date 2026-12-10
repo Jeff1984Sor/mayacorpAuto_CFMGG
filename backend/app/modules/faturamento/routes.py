@@ -15,7 +15,7 @@ from app.core.deps import Admin, Ctx, Operador
 from app.core.models import Cargo, Usuario
 from app.core.schemas import Mensagem
 from app.modules.faturamento import casos as regras_caso
-from app.modules.faturamento import listas, service, titulo_caso
+from app.modules.faturamento import listas, service, titulo_caso, ts_periodos
 from app.modules.faturamento.judiciario import INSTANCIAS
 from app.modules.faturamento.models import (
     ROTULO_TIPO_CASO,
@@ -1088,8 +1088,11 @@ def _regra_out(ctx, r: RegraCobranca) -> RegraOut:
         proxima = next((d for _, d in service.ocorrencias(r, limite) if d not in cobradas), None)
     elif r.tipo == TipoRegra.fixo and not faturadas:
         proxima = r.data_pagamento
+    from app.modules.faturamento import limites
+
     return RegraOut.model_validate(r, from_attributes=True).model_copy(
-        update={"resumo": _resumo_regra(r), "parcelas_faturadas": faturadas, "proxima": proxima})
+        update={"resumo": _resumo_regra(r), "parcelas_faturadas": faturadas, "proxima": proxima,
+                "limites": limites.resumo(ctx.db, r) if r.tipo == TipoRegra.hora and r.id else None})
 
 
 @router.get("/regras", response_model=list[RegraOut])
@@ -1210,6 +1213,7 @@ def timesheet(cid: int, ctx: Ctx):
 def lancar_horas(cid: int, dados: TimesheetIn, ctx: Operador):
     _get(ctx, Caso, cid, "Caso")
     pid = profissional_de(ctx, dados.profissional_id)
+    ts_periodos.exigir_aberto(ctx.db, ctx.tenant_id, pid, dados.data)  # período de lançamento (Configurações › Faturamento)
     t = Timesheet(tenant_id=ctx.tenant_id, caso_id=cid, profissional_id=pid, data=dados.data, minutos=dados.minutos,
                   descricao=dados.descricao, faturavel=dados.faturavel)
     ctx.db.add(t)
@@ -1236,8 +1240,10 @@ def _editavel(obj, nome: str):
 def alterar_horas(tid: int, dados: TimesheetIn, ctx: Operador):
     t = _get(ctx, Timesheet, tid, "Lançamento")
     _editavel(t, "Lançamento")
-    if dados.profissional_id:
-        t.profissional_id = profissional_de(ctx, dados.profissional_id)
+    novo_pid = profissional_de(ctx, dados.profissional_id) if dados.profissional_id else t.profissional_id
+    ts_periodos.exigir_aberto(ctx.db, ctx.tenant_id, t.profissional_id, t.data)  # a data de antes e a nova: as duas abertas
+    ts_periodos.exigir_aberto(ctx.db, ctx.tenant_id, novo_pid, dados.data)
+    t.profissional_id = novo_pid
     t.data, t.minutos, t.descricao, t.faturavel = dados.data, dados.minutos, dados.descricao, dados.faturavel
     ctx.db.commit()
     return _ts_out(ctx, t)
@@ -1247,6 +1253,7 @@ def alterar_horas(tid: int, dados: TimesheetIn, ctx: Operador):
 def excluir_horas(tid: int, ctx: Operador):
     t = _get(ctx, Timesheet, tid, "Lançamento")
     _editavel(t, "Lançamento")
+    ts_periodos.exigir_aberto(ctx.db, ctx.tenant_id, t.profissional_id, t.data)
     ctx.db.delete(t)
     ctx.db.commit()
     return Mensagem(mensagem="Lançamento excluído.")
@@ -1367,7 +1374,9 @@ def itens_a_faturar(ctx: Ctx, de: date, ate: date, aba: str = Query("honorarios"
                                        caso_titulo=caso(p.caso_id).titulo if caso(p.caso_id) else None,
                                        data=p.data, descricao=p.descricao, valor=p.valor, parcela=p.parcela,
                                        quantidade=p.quantidade, valor_unitario=p.valor_unitario,
-                                       profissional=p.profissional, aviso=p.aviso, detalhe=p.detalhe) for p in itens]))
+                                       profissional=p.profissional, aviso=p.aviso, detalhe=p.detalhe,
+                                       automatico=p.automatico, oculto=p.oculto) for p in itens],
+                limites=cp.limites.get(contrato_id, [])))
         contratos_out.sort(key=lambda x: x.contrato_numero)
         clientes.append(ClientePendenteOut(
             tomador_id=cp.tomador.id, tomador_nome=cp.tomador.nome, tomador_doc=cp.tomador.cpf_cnpj, total=cp.total,

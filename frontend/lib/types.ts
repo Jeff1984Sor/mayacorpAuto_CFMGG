@@ -236,6 +236,13 @@ export interface TomadorOut {
   contatos: ContatoCliente[];
   /** O 1º é o principal (espelhado em `telefone`). */
   telefones: TelefoneCliente[];
+  /** Modelo do PDF da NH/ND (Configurações › Modelo de Notas); vazio = o padrão do tipo. */
+  modelo_nh_id?: number | null;
+  modelo_nd_id?: number | null;
+  /** Comercial: ainda é prospect (não aparece nas telas de cliente). */
+  eh_prospect?: boolean;
+  /** Veio do Comercial: quando virou cliente. */
+  convertido_em?: string | null;
   incompleto: boolean;
   qtd_notas: number;
   valor_acumulado: Decimal;

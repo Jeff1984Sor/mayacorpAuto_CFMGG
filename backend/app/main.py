@@ -23,6 +23,7 @@ from app.core.tenancy import EscritorioNaoIdentificado
 from app.modules.assistente import routes as assistente_routes
 from app.modules.boletos import routes as boletos_routes
 from app.modules.comissoes import routes as comissoes_routes
+from app.modules.crm import routes as crm_routes
 from app.modules.equipamentos import routes as equipamentos_routes
 from app.modules.faturamento import envolvimento as faturamento_envolvimento
 from app.modules.faturamento import importar_casos as faturamento_importar_casos
@@ -34,9 +35,12 @@ from app.modules.faturamento import (
     routes_campos_nota,
     routes_casos,
     routes_cobranca,
+    routes_limites,
+    routes_modelos_nota,
     routes_retencao,
     routes_revisao,
     routes_revisao_versoes,
+    routes_ts_periodos,
 )
 from app.modules.faturamento import tarefas as faturamento_tarefas
 from app.modules.faturamento import timesheet as faturamento_timesheet
@@ -52,6 +56,7 @@ from app.modules.rh_ponto import routes as rh_ponto_routes
 from app.modules.rh_treinamentos import routes as rh_treinamentos_routes
 from app.modules.rpa_nfse import routes as nfse_routes
 from app.modules.rpa_nfse import routes_dashboard, routes_faturas, routes_financeiro, tasks
+from app.modules.rpa_nfse.models import ProspectNaoFatura
 from app.modules.tribunais import routes as tribunais_routes
 from app.modules.tribunais import routes_config as tribunais_config
 from app.modules.tribunais import routes_protocolo as tribunais_protocolo
@@ -169,7 +174,17 @@ for r in (auth.router, public.router, hub.router, config.router, nfse_routes.con
     app.include_router(r, prefix="/api")
 app.include_router(routes_campos_nota.router, prefix="/api")  # campos da fatura e da nota, por cliente
 app.include_router(routes_cobranca.router, prefix="/api")  # cobrança do contrato em lote e Fluxo › Alterar
+app.include_router(routes_limites.router, prefix="/api")  # limites da regra por hora: saldos (banco/crédito) e ajuste
+app.include_router(routes_modelos_nota.router, prefix="/api")  # Configurações › Modelo de Notas (PDF da NH/ND)
+app.include_router(routes_ts_periodos.router, prefix="/api")  # Configurações › Faturamento › Período de timesheet
 app.include_router(mcp_oauth.raiz)  # descoberta OAuth do conector MCP (/.well-known)
+app.include_router(crm_routes.router, prefix="/api")  # Comercial: prospects, oportunidades, funil, atividades e propostas
+
+
+@app.exception_handler(ProspectNaoFatura)
+async def _prospect_nao_fatura(_: Request, exc: ProspectNaoFatura):
+    """Contrato, fatura, NFS-e ou boleto de um prospect (rpa_nfse/models.py): recusa com a mensagem da tela."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.get("/api/health", tags=["infra"])

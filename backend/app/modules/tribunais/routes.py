@@ -739,7 +739,7 @@ def _vinculo(ctx, vid: int) -> Vinculo:
 def vincular_manual(pid: int, dados: VinculoIn, ctx: Ctx):
     p = _processo(ctx, pid)
     cli = ctx.db.get(Tomador, dados.cliente_id)
-    if not cli or cli.tenant_id != ctx.tenant_id:
+    if not cli or cli.tenant_id != ctx.tenant_id or cli.eh_prospect:
         raise HTTPException(404, "Cliente não encontrado.")
     parte = next((x for x in p.partes if x.id == dados.parte_id), None) if dados.parte_id else None
     if dados.parte_id and not parte:
@@ -784,7 +784,9 @@ def criar_cliente_da_parte(pid: int, dados: CriarClienteIn, ctx: Ctx):
         raise HTTPException(404, "Parte não encontrada.")
     pe = parte.pessoa
     doc = pe.cnpj or pe.cpf
-    if doc and ctx.db.scalar(select(Tomador.id).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == doc)):
+    if doc and (ja := ctx.db.scalar(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == doc))):
+        if ja.eh_prospect:
+            raise HTTPException(400, f"{ja.nome} é um prospect: converta-o em cliente (Comercial › Prospects) e use Vincular.")
         raise HTTPException(400, "Já existe cliente com este CPF/CNPJ: use Vincular.")
     end = next(iter(pe.enderecos or []), {}) or {}
     cli = Tomador(tenant_id=ctx.tenant_id, tipo="PJ" if pe.tipo_pessoa == "juridica" else "PF", nome=pe.nome[:200], cpf_cnpj=doc,

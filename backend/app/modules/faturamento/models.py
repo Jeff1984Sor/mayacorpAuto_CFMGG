@@ -13,7 +13,20 @@ import enum
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, Date, Enum, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, false
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    Enum,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    true,
+)
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from app.core.db import Base, Timestamped
@@ -395,6 +408,22 @@ class RegraCobranca(Base, Timestamped):
     # hora com tabela por faixas: escalonada (cada faixa vale para as horas dentro dela) | atingida (o total do mês
     # escolhe uma faixa só, que vale para todas as horas). Sem faixas, a regra cobra como sempre (tabela × cargo).
     faixas_modo: Mapped[str] = mapped_column(String(15), default="escalonada", server_default="escalonada")
+    # limites da regra por hora (limites.py; tudo desligado = cobra como sempre)
+    # por faturamento: mínimo/máximo do valor das horas desta regra num mesmo faturamento (depois das faixas)
+    limite_faturamento: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    limite_minimo: Mapped[Decimal | None] = mapped_column(Dinheiro)
+    limite_maximo: Mapped[Decimal | None] = mapped_column(Dinheiro)
+    limite_excedente: Mapped[str | None] = mapped_column(String(10))  # passou do máximo: banco | desconto
+    limite_desconto: Mapped[str | None] = mapped_column(String(10))  # desconto: total | zero | oculto
+    limite_complemento: Mapped[str | None] = mapped_column(String(10))  # abaixo do mínimo: credito | simples
+    # limite de crédito do banco de horas (o banco não passa deste valor; o resto vira desconto)
+    limite_banco: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    limite_banco_valor: Mapped[Decimal | None] = mapped_column(Dinheiro)
+    # limite da regra inteira (soma de todos os faturamentos): limitar (zero | oculto | desconto) ou só estimativa
+    limite_regra: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    limite_regra_valor: Mapped[Decimal | None] = mapped_column(Dinheiro)
+    limite_regra_modo: Mapped[str | None] = mapped_column(String(10))  # limitar | estimativa
+    limite_regra_forma: Mapped[str | None] = mapped_column(String(10))  # zero | oculto | desconto
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
     observacao: Mapped[str | None] = mapped_column(Text)
 
@@ -424,6 +453,27 @@ class RegraFaixa(Base):
 
     regra: Mapped[RegraCobranca] = relationship(back_populates="faixas")
     tabela_preco: Mapped["TabelaPreco | None"] = relationship()
+
+
+class RegraSaldoMov(Base, Timestamped):
+    """Extrato do banco de horas e do crédito do cliente de uma regra por hora (limites.py). O saldo nunca é gravado:
+    é a soma das entradas menos as saídas. Os movimentos nascem ao gerar a fatura; cancelar a fatura lança o estorno."""
+
+    __tablename__ = "fat_regra_saldo_mov"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenant.id"), index=True)
+    regra_id: Mapped[int] = mapped_column(ForeignKey("fat_regra.id", ondelete="CASCADE"), index=True)
+    tipo: Mapped[str] = mapped_column(String(10))  # banco | credito
+    sentido: Mapped[str] = mapped_column(String(10))  # entrada | saida
+    valor: Mapped[Decimal] = mapped_column(Dinheiro)  # sempre positivo
+    data: Mapped[date] = mapped_column(Date)
+    descricao: Mapped[str] = mapped_column(Text)
+    fatura_id: Mapped[int | None] = mapped_column(ForeignKey("fatura.id", ondelete="SET NULL"), index=True)
+    revisao_id: Mapped[int | None] = mapped_column(ForeignKey("fat_revisao.id", ondelete="SET NULL"))
+    estorno_de_id: Mapped[int | None] = mapped_column(ForeignKey("fat_regra_saldo_mov.id", ondelete="SET NULL"))
+    manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # ajuste do administrador
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
 
 
 class Timesheet(Base, Timestamped):
@@ -491,6 +541,8 @@ class FaturaItem(Base):
     valor: Mapped[Decimal] = mapped_column(Dinheiro)
     # regra por faixas: {"trechos": [[de, até]] (posição das horas no mês), "texto": de onde veio o valor, "fixo": chave}
     faixa: Mapped[dict | None] = mapped_column(JSON)
+    # limites da regra (limites.py): {"regra", "base", "texto", "oculto", "kind", "mov"}; oculto = não sai na NH
+    limite: Mapped[dict | None] = mapped_column(JSON)
 
     fatura = relationship("Fatura", backref=backref("itens", order_by="FaturaItem.id", cascade="all, delete-orphan"))
     caso: Mapped["Caso | None"] = relationship()
@@ -572,14 +624,25 @@ class RevisaoItem(Base):
     excluido: Mapped[bool] = mapped_column(Boolean, default=False)
     manual: Mapped[bool] = mapped_column(Boolean, default=False)  # incluído durante a revisão
     faixa: Mapped[dict | None] = mapped_column(JSON)  # regra por faixas (igual a FaturaItem.faixa)
+    limite: Mapped[dict | None] = mapped_column(JSON)  # limites da regra (igual a FaturaItem.limite)
 
     revisao: Mapped[Revisao] = relationship(back_populates="itens")
     caso: Mapped["Caso | None"] = relationship()
 
     @property
     def detalhe(self) -> str | None:
-        """De onde veio o valor (regra por faixas)."""
-        return (self.faixa or {}).get("texto")
+        """De onde veio o valor (regra por faixas e limites da regra)."""
+        partes = [t for t in ((self.faixa or {}).get("texto"), (self.limite or {}).get("texto")) if t]
+        return " · ".join(partes) or None
+
+    @property
+    def automatico(self) -> bool:
+        """Linha calculada pelos limites da regra (complemento, banco de horas, crédito, desconto)."""
+        return self.tipo == "limite"
+
+    @property
+    def oculto(self) -> bool:
+        return bool((self.limite or {}).get("oculto"))
 
 
 class RevisaoVersao(Base, Timestamped):
@@ -608,6 +671,59 @@ class RevisaoVersao(Base, Timestamped):
     __table_args__ = (UniqueConstraint("revisao_id", "numero", name="uq_fat_revisao_versao_numero"),)
 
 
+class ModeloNota(Base, Timestamped):
+    """Modelo do PDF da fatura (NH = honorários, ND = despesas): Configurações › Modelo de Notas. Os dois padrões
+    do sistema nascem sozinhos por escritório (`modelos_nota.garantir_modelos`) e, com tudo ligado, desenham a nota
+    exatamente como antes. O cliente pode ter um modelo próprio por tipo (`tomador.modelo_nh_id/modelo_nd_id`)."""
+
+    __tablename__ = "fat_modelo_nota"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenant.id"), index=True)
+    nome: Mapped[str] = mapped_column(String(100))
+    tipo: Mapped[str] = mapped_column(String(15))  # honorarios | despesas
+    sistema: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # os 2 padrões: não se excluem
+    padrao: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # um por tipo por escritório
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    idioma: Mapped[str] = mapped_column(String(2), default="pt", server_default="pt")  # pt | en (rótulos fixos do PDF)
+    # textos (aceitam {cliente} {documento} {vencimento} {emissao} {valor} {codigo})
+    titulo: Mapped[str] = mapped_column(String(150))
+    subtitulo: Mapped[str | None] = mapped_column(String(200))
+    observacao: Mapped[str | None] = mapped_column(Text)  # capa: texto fixo antes dos itens
+    texto_final: Mapped[str | None] = mapped_column(Text)  # depois dos totais
+    # capa: texto livre (favorecido, banco, agência, C/C...) que substitui os dados bancários automáticos da emissora
+    # e as instruções de Configurações; vazio = o automático de sempre
+    instrucoes_pagamento: Mapped[str | None] = mapped_column(Text)
+    instrucoes: Mapped[list | None] = mapped_column(JSON)  # [{"titulo", "texto"}]: um bloco cada, no fim
+    mostrar_instrucoes: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    rodape: Mapped[str | None] = mapped_column(Text)  # várias linhas; vazio = "{marca} • MayaJus"
+    cor_destaque: Mapped[str | None] = mapped_column(String(7))  # vazio = o desenho de sempre (títulos em cinza escuro)
+    # o que aparece
+    mostrar_logo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_emitente: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # endereço/contato
+    mostrar_endereco_cliente: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_contrato: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_casos: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_rps: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # RPS/lote/verificação
+    mostrar_campos_cliente: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_total_horas: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_tributos: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # um por um
+    mostrar_pagamento: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    mostrar_pix: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # QR + copia e cola
+    # layout dos itens: detalhado (tabela com as colunas abaixo) | total (só a descrição da fatura e o valor)
+    itens_modo: Mapped[str] = mapped_column(String(10), default="detalhado", server_default="detalhado")
+    # nenhum (lista corrida, o de sempre) | contrato_caso | contrato_caso_profissional — com cabeçalho e subtotal
+    # por grupo; dentro do grupo, sempre por data
+    agrupamento: Mapped[str] = mapped_column(String(30), default="nenhum", server_default="nenhum")
+    col_data: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    col_integrante: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    col_categoria: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    col_valor_hora: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    col_horas: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    col_valor: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    col_descricao: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+
+
 from app.modules.faturamento.tipos_caso import (  # noqa: E402, F401  (tabelas que acompanham o caso)
     CasoAdministrativo,
     CasoConsultivo,
@@ -619,3 +735,4 @@ from app.modules.faturamento.tipos_caso import (  # noqa: E402, F401  (tabelas q
     EnvolvimentoAdvogado,
     EnvQualificacao,
 )
+from app.modules.faturamento.ts_periodos import TsExcecao, TsPeriodo  # noqa: E402, F401  (período de lançamento de timesheet)

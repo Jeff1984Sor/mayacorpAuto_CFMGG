@@ -13,6 +13,7 @@ ROTULO_ACAO = {
     "pagar": "Pagar / reabrir", "emitir": "Emitir NFS-e", "enviar_email": "Enviar por e-mail", "reabrir": "Reabrir concluídas",
     "protocolar": "Aprovar e protocolar", "ver_sigilosos": "Ver processos sigilosos",
     "conciliar": "Conciliar (subir extrato, criar lançamentos, dar baixa e desfazer)",
+    "converter": "Converter em cliente",
 }
 
 CATALOGO: list[dict] = [
@@ -28,6 +29,11 @@ CATALOGO: list[dict] = [
         {"id": "casos", "nome": "Casos (ficha, andamentos, despesas, anexos)", "acoes": ["ver", "editar", "excluir", "importar"]},
         {"id": "tarefas", "nome": "Tarefas", "acoes": ["ver", "editar", "excluir", "ver_todas", "reabrir"]},
         {"id": "timesheet", "nome": "Timesheet", "acoes": ["ver", "lancar", "ver_todos"]},
+    ]},
+    {"grupo": "Comercial", "recursos": [
+        {"id": "crm_prospects", "nome": "Prospects (cadastro, conversão em cliente)", "acoes": ["ver", "editar", "excluir", "converter"]},
+        {"id": "crm_oportunidades", "nome": "Oportunidades, funil, atividades, propostas e indicadores", "acoes": ["ver", "editar"]},
+        {"id": "crm_config", "nome": "Configurar o funil (etapas e motivos de perda)", "acoes": ["ver", "editar"]},
     ]},
     {"grupo": "Faturamento", "recursos": [
         {"id": "itens_faturar", "nome": "Itens a faturar", "acoes": ["ver", "faturar"]},
@@ -108,7 +114,7 @@ PERFIS_PADRAO: list[dict] = [
     {"nome": "Administrador", "descricao": "Acesso total, inclusive configurações e perfis.", "cor": "#1E2D6B",
      "administrador": True, "sistema": True, "permissoes": []},
     {"nome": "Operador", "descricao": "Usa todo o sistema; não altera configurações.", "cor": "#7C8FFF", "administrador": False,
-     "sistema": False, "permissoes": sorted(TODAS - _todas_de(*_CONFIG) - _todas_de(*_RH) | _todas_de(*_CONFIG, acoes=("ver",))
+     "sistema": False, "permissoes": sorted(TODAS - _todas_de(*_CONFIG) - _todas_de(*_RH) - {"crm_config.editar"} | _todas_de(*_CONFIG, acoes=("ver",))
                                             - {"auditoria.ver", "tarefas.reabrir", "trib_processos.ver_sigilosos"})},
     {"nome": "Advogado", "descricao": "Casos, tarefas e timesheet; sem financeiro.", "cor": "#1A8F5E", "administrador": False,
      "sistema": False, "permissoes": sorted(
@@ -138,8 +144,14 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("GET", r"/faturamento/(judiciario|profissionais)(/|$)", LIVRE),
     ("GET", r"/faturamento/(areas|campos|tabelas|config)$", LIVRE),
     ("GET", r"/faturamento/(listas|envolvimento)(/|$)", LIVRE),
+    # modelos do PDF da NH/ND: ler é livre (o cadastro do cliente escolhe o modelo); prévia e gravação pela permissão
+    ("GET", r"/faturamento/modelos-nota/\d+/previa", "cfg_faturamento.ver"),
+    ("POST", r"/faturamento/modelos-nota/previa$", "cfg_faturamento.ver"),
+    ("GET", r"/faturamento/modelos-nota(/|$)", LIVRE),
+    ("*", r"/faturamento/modelos-nota(/|$)", "cfg_faturamento.editar"),
     ("GET", r"/financeiro/(categorias|favorecidos|config)$", LIVRE),
     ("GET", r"/config/(cargos|identidade|ia)$", LIVRE),
+    ("GET", r"/crm/config$", LIVRE),  # etapas, motivos e listas do comercial (formulários)
     ("GET", r"/nfse/emissoras$", LIVRE),
     # RH: o próprio colaborador (portal "Meu RH": recibos, férias, ponto, treinamentos dele) é livre; o resto pela permissão
     ("*", r"/rh/eu(/|$)", LIVRE),
@@ -163,6 +175,12 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("*", r"/faturamento/ia/", "ia.usar"),
     ("*", r"/faturamento/casos/(\d+/)?ia(/|$)", "ia.usar"),
     ("*", r"/faturamento/revisoes/\d+/ia", "ia.usar"),
+    # comercial (CRM)
+    ("*", r"/crm/(etapas|motivos)(/|$)", "crm_config.editar"),
+    ("POST", r"/crm/prospects/\d+/(converter|voltar-a-prospect)$", "crm_prospects.converter"),  # voltar: + administrador
+    ("GET", r"/crm/prospects/\d+/(linha-do-tempo|propostas)$", "crm_prospects.ver"),
+    ("*", r"/crm/prospects", "crm_prospects.*"),
+    ("*", r"/crm/(oportunidades|atividades|propostas|clientes|hoje|indicadores)(/|$)", "crm_oportunidades.*e"),
     # cadastros
     ("POST", r"/nfse/tomadores/importar$", "clientes.importar"),
     ("*", r"/nfse/tomadores", "clientes.*"),
@@ -176,6 +194,10 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     ("*", r"/faturamento/regras", "contratos.*e"),
     ("*", r"/faturamento/contratos", "contratos.*"),
     ("POST", r"/faturamento/casos/importar$", "casos.importar"),
+    # período de lançamento de timesheet: quem lança consulta o que está aberto; o cadastro é de Configurações › Faturamento
+    ("GET", r"/faturamento/timesheet/periodo-aberto$", LIVRE),
+    ("GET", r"/faturamento/timesheet/(periodos|excecoes)(/|$)", "cfg_faturamento.ver"),
+    ("*", r"/faturamento/timesheet/(periodos|excecoes)(/|$)", "cfg_faturamento.editar"),
     ("GET", r"/faturamento/casos/\d+/timesheet$", "timesheet.ver"),
     ("POST", r"/faturamento/casos/\d+/timesheet$", "timesheet.lancar"),
     ("*", r"/faturamento/timesheet/\d+$", "timesheet.lancar"),

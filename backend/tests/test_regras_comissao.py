@@ -295,3 +295,20 @@ def test_pagamento_parcial_da_nota(cliente):  # noqa: F811
     assert (linhas["Caso Um"]["base"], linhas["Caso Um"]["comissao"]) == (1000, 100)  # 2/3 de 1.500 × 10%
     assert (linhas["Caso Dois"]["base"], linhas["Caso Dois"]["comissao"]) == (500, 150)  # 1/3 de 1.500 × 30%
     assert d["kpis"]["base"] == 1500 and d["kpis"]["comissao"] == 250
+
+
+def test_desconto_sem_caso_nao_vira_fatia_negativa():
+    """Desconto de limite da regra do contrato (item sem caso, negativo) não gera parte negativa: o recebido (já com o
+    desconto) é dividido só entre os casos de valor positivo."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from app.modules.comissoes import service
+
+    fat = SimpleNamespace(contrato_id=None, tomador_id=1)
+    itens = [SimpleNamespace(caso_id=10, valor=Decimal("600")), SimpleNamespace(caso_id=20, valor=Decimal("400")),
+             SimpleNamespace(caso_id=None, valor=Decimal("-200"))]
+    casos = {10: SimpleNamespace(id=10, contrato_id=None), 20: SimpleNamespace(id=20, contrato_id=None)}
+    partes = service.partes_do_recebimento(fat, Decimal("800"), itens, casos, {})
+    assert [(p.caso_id, p.base) for p in partes] == [(10, Decimal("480.00")), (20, Decimal("320.00"))]
+    assert all(p.base > 0 for p in partes)

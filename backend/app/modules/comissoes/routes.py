@@ -115,7 +115,7 @@ def buscar_alvos(ctx: Ctx, alcance: str = Query(pattern="^(cliente|contrato|caso
     termo, db, t = q.strip(), ctx.db, ctx.tenant_id
     numero = int(termo.lstrip("#")) if termo.lstrip("#").isdigit() and len(termo) < 9 else None
     if alcance == "cliente":
-        f = [Tomador.tenant_id == t]
+        f = [Tomador.tenant_id == t, Tomador.so_clientes()]
         if termo:
             f.append(or_(Tomador.nome.ilike(f"%{termo}%"), Tomador.cpf_cnpj.like(f"{termo}%")))
         return [AlvoOut(id=x.id, rotulo=x.nome) for x in db.scalars(select(Tomador).where(*f).order_by(Tomador.nome).limit(20))]

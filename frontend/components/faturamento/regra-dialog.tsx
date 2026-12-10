@@ -33,6 +33,8 @@ import {
 import { data, moeda, toNum } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { corpoLimites, limitesDaRegra, LimitesRegraCampos } from "./limites-regra";
+
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 
 const TIPOS: { v: TipoRegra; l: string; d: string; i: React.ComponentType<{ className?: string }> }[] = [
@@ -99,6 +101,7 @@ function deRegra(r: RegraOut): RegraIn {
       valor: x.valor != null ? toNum(x.valor).toFixed(2).replace(".", ",") : null,
       percentual: x.percentual != null ? horasTxt(x.percentual) : null,
     })),
+    ...limitesDaRegra(r),
     ativo: r.ativo,
     observacao: r.observacao,
   };
@@ -108,7 +111,8 @@ function deRegra(r: RegraOut): RegraIn {
 function corpo(f: RegraIn): RegraIn {
   const valor = f.valor ? String(toNum(f.valor.replace(/\./g, "").replace(",", "."))) : null;
   const semFaixas = { faixas: [] as FaixaRegra[], faixas_modo: "escalonada" as ModoFaixas };
-  const base = { ...f, ...semFaixas, descricao: f.descricao.trim(), observacao: f.observacao?.trim() || null };
+  // limites da regra por hora (limites-regra.tsx): valores com ponto; nos outros tipos, tudo desligado
+  const base = { ...f, ...semFaixas, ...corpoLimites(f), descricao: f.descricao.trim(), observacao: f.observacao?.trim() || null };
   // faixas: números com ponto; o início de cada uma é o fim da anterior e a última vai "em diante"
   const num = (v: string | null) => (paraNumero(v) == null ? null : String(paraNumero(v)));
   const faixas = f.faixas.map((x, n) => ({
@@ -581,6 +585,8 @@ export function RegraDialog({
                       </div>
                     )}
                   </fieldset>
+
+                  <LimitesRegraCampos f={f} set={set} />
                 </motion.div>
               )}
             </AnimatePresence>

@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { Mono } from "@/components/mayacorp/brand";
 import { CadastroAbas, type CorpoCadastro, useCadastroCliente } from "@/components/clientes/cadastro-form";
 import { mascaraFone } from "@/components/clientes/listas";
+import { OportunidadesDoCliente } from "@/components/crm/oportunidades-do-cliente";
 import { CasosDoCliente } from "@/components/faturamento/casos-do-cliente";
 import { CobrancaDoCliente, ContratosDoCliente } from "@/components/faturamento/contratos-cliente";
 import { useUsaContrato } from "@/lib/contrato";
@@ -95,11 +96,35 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
   const { pode } = useAuth();
   const podeEditar = pode("clientes.editar");
   const cad = useCadastroCliente({ cliente, ativo: open, podeEditar });
+  // CPF/CNPJ de um prospect do Comercial: nunca duplica; oferece converter o prospect em cliente
+  const [prospect, setProspect] = useState<{ id: number; nome: string; body: CorpoCadastro } | null>(null);
+  const converter = useMutation({
+    mutationFn: async (p: { id: number; body: CorpoCadastro }) => {
+      await api.post(`/crm/prospects/${p.id}/converter`, {});
+      return api.put(`/nfse/tomadores/${p.id}`, p.body);
+    },
+    onSuccess: () => {
+      toast.success(`${prospect?.nome ?? "Prospect"} convertido em cliente`);
+      setProspect(null);
+      qc.invalidateQueries({ queryKey: ["tomadores"] });
+      qc.invalidateQueries({ queryKey: ["crm"] });
+      onClose();
+    },
+  });
 
   const salvar = useMutation({
-    mutationFn: (body: CorpoCadastro) =>
-      cliente ? api.put(`/nfse/tomadores/${cliente.id}`, body) : api.post("/nfse/tomadores", body),
-    onSuccess: () => {
+    mutationFn: async (body: CorpoCadastro) => {
+      if (!cliente && body.cpf_cnpj) {
+        const p = await api.get<{ id: number; nome: string } | null>("/nfse/tomadores/prospect-do-documento", { doc: body.cpf_cnpj });
+        if (p) {
+          setProspect({ ...p, body });
+          return "prospect";
+        }
+      }
+      return cliente ? api.put(`/nfse/tomadores/${cliente.id}`, body) : api.post("/nfse/tomadores", body);
+    },
+    onSuccess: (r) => {
+      if (r === "prospect") return;
       toast.success(cliente ? "Cliente atualizado" : "Cliente cadastrado");
       qc.invalidateQueries({ queryKey: ["tomadores"] });
       qc.invalidateQueries({ queryKey: ["admin"] }); // no admin da MayaCorp, este cadastro é a ficha de um cliente
@@ -127,6 +152,7 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
             {cliente && pode("contratos.ver") && <TabsTrigger value="contratos">{usaContrato ? "Contratos" : "Cobrança"}</TabsTrigger>}
             {cliente && pode("contratos.ver") && <TabsTrigger value="casos">Casos</TabsTrigger>}
             {cliente && <TabsTrigger value="historico">Histórico</TabsTrigger>}
+            {cliente && pode("crm_oportunidades.ver") && <TabsTrigger value="oportunidades">Oportunidades</TabsTrigger>}
           </>
         }
       >
@@ -141,9 +167,23 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
             <TabsContent value="historico">
               <Historico id={cliente.id} />
             </TabsContent>
+            {pode("crm_oportunidades.ver") && (
+              <TabsContent value="oportunidades">
+                <OportunidadesDoCliente tomadorId={cliente.id} nome={cliente.nome} />
+              </TabsContent>
+            )}
           </>
         )}
       </CadastroAbas>
+      <ConfirmDialog
+        open={!!prospect}
+        onOpenChange={(o) => !o && setProspect(null)}
+        titulo="Este CPF/CNPJ já é de um prospect"
+        descricao={`${prospect?.nome ?? ""} está em Comercial › Prospects. Converter em cliente agora (com os dados deste formulário)? Assim o histórico comercial fica junto e nada é duplicado.`}
+        confirmar="Converter em cliente"
+        carregando={converter.isPending}
+        onConfirm={() => prospect && converter.mutate(prospect)}
+      />
     </FormDialog>
   );
 }

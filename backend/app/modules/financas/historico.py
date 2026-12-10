@@ -192,7 +192,7 @@ def _cadastros(ctx) -> dict:
         "profissionais": [{"id": u.id, "nome": u.nome} for u in ctx.db.scalars(
             select(Usuario).where(Usuario.tenant_id == t, Usuario.equipe_mayacorp.is_(False)).order_by(Usuario.nome))],
         "clientes": [{"id": c.id, "nome": c.nome} for c in ctx.db.scalars(
-            select(Tomador).where(Tomador.tenant_id == t).order_by(Tomador.nome).limit(400))],
+            select(Tomador).where(Tomador.tenant_id == t, Tomador.so_clientes()).order_by(Tomador.nome).limit(400))],
         "categorias": list(cats.values()),
     }
 

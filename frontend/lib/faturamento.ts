@@ -237,8 +237,60 @@ export interface RegraIn {
   tabela_preco_id: number | null;
   faixas_modo: ModoFaixas;
   faixas: FaixaRegra[];
+  /** Limites da regra por hora (faturamento/limites.py); tudo desligado = cobra como sempre. */
+  limite_faturamento?: boolean;
+  limite_minimo?: string | null;
+  limite_maximo?: string | null;
+  limite_excedente?: "banco" | "desconto" | null;
+  limite_desconto?: "total" | "zero" | "oculto" | null;
+  limite_complemento?: "credito" | "simples" | null;
+  limite_banco?: boolean;
+  limite_banco_valor?: string | null;
+  limite_regra?: boolean;
+  limite_regra_valor?: string | null;
+  limite_regra_modo?: "limitar" | "estimativa" | null;
+  limite_regra_forma?: "zero" | "oculto" | "desconto" | null;
   ativo: boolean;
   observacao: string | null;
+}
+
+/** Saldos e acompanhamento de uma regra com limites (limites.resumo). */
+export interface ResumoLimites {
+  regra_id: number;
+  descricao: string;
+  banco: Decimal;
+  credito: Decimal;
+  banco_limite: Decimal | null;
+  teto: Decimal | null;
+  teto_modo: "limitar" | "estimativa" | null;
+  faturado: Decimal | null;
+  pct: Decimal | null;
+  /** valor da regra neste faturamento (Itens a faturar / revisão) */
+  neste: Decimal | null;
+  pct_com_este: Decimal | null;
+  /** "atencao" a partir de 80% · "excedido" acima de 100% */
+  alerta: "atencao" | "excedido" | null;
+  texto: string | null;
+}
+
+export interface MovimentoSaldo {
+  id: number;
+  tipo: "banco" | "credito";
+  sentido: "entrada" | "saida";
+  valor: Decimal;
+  data: string;
+  descricao: string;
+  fatura_id: number | null;
+  fatura_codigo: string | null;
+  manual: boolean;
+  estorno: boolean;
+  usuario_nome: string | null;
+}
+
+export interface LimitesRegraOut {
+  regra_id: number;
+  resumo: ResumoLimites | null;
+  movimentos: MovimentoSaldo[];
 }
 
 export interface RegraOut extends Omit<RegraIn, "valor"> {
@@ -249,6 +301,7 @@ export interface RegraOut extends Omit<RegraIn, "valor"> {
   resumo: string;
   parcelas_faturadas: number;
   proxima: string | null;
+  limites?: ResumoLimites | null;
 }
 
 export interface SimulacaoOut {
@@ -354,8 +407,12 @@ export interface ItemPendente {
   valor_unitario: Decimal | null;
   profissional: string | null;
   aviso: string | null;
-  /** Regra por faixas: de onde veio o valor. */
+  /** Regra por faixas / limites da regra: de onde veio o valor. */
   detalhe?: string | null;
+  /** Linha dos limites da regra (complemento, banco de horas, crédito, desconto): entra sozinha. */
+  automatico?: boolean;
+  /** Hora "não demonstrada" na NH (limites da regra). */
+  oculto?: boolean;
 }
 
 export interface ContratoPendente {
@@ -365,6 +422,7 @@ export interface ContratoPendente {
   pagadores: PagadorOut[];
   total: Decimal;
   itens: ItemPendente[];
+  limites?: ResumoLimites[];
 }
 
 export interface ClientePendente {
@@ -417,8 +475,10 @@ export interface RevisaoItem {
   valor_original: Decimal;
   excluido: boolean;
   manual: boolean;
-  /** Regra por faixas: de onde veio o valor. */
+  /** Regra por faixas / limites da regra: de onde veio o valor. */
   detalhe?: string | null;
+  automatico?: boolean;
+  oculto?: boolean;
 }
 
 export interface RevisaoResumo {
@@ -462,6 +522,8 @@ export interface RevisaoOut extends RevisaoResumo {
   total_horas: Decimal;
   /** prévia da regra de retenção (bruto, retidos, líquido); vazio na ND e em revisão concluída */
   retencao?: PreviaRetencaoOut | null;
+  /** regras por hora com limites: saldos e faturado × limite/estimativa */
+  limites?: ResumoLimites[];
 }
 
 /** Regra de retenção aplicada a um valor (faturamento/retencao.py); `retencoes` = {"IR": "159.83", ...} */
@@ -523,7 +585,7 @@ export const ROTULO_TIPO_REGRA: Record<TipoRegra, string> = {
 /** Tipos de item (pendentes e da revisão), inclusive despesas e lançamentos avulsos. */
 export function rotuloTipoItem(t: string) {
   return (
-    { fixo: "Fixo", recorrente: "Recorrente", hora: "Horas", despesa: "Despesa", avulso: "Avulso", lancamento: "Avulso" } as Record<string, string>
+    { fixo: "Fixo", recorrente: "Recorrente", hora: "Horas", despesa: "Despesa", avulso: "Avulso", lancamento: "Avulso", limite: "Limite" } as Record<string, string>
   )[t] ?? t;
 }
 

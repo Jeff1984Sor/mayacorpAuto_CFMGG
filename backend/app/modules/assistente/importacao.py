@@ -159,10 +159,12 @@ def _cliente(ctx, v):
 
     doc = _doc(v)
     if doc and len(doc) in (11, 14):
-        achado = ctx.db.scalar(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == doc))
+        achado = ctx.db.scalar(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == doc,
+                                                     Tomador.so_clientes()))
         if achado:
             return achado
-    return _ref(ctx, Tomador, v, "nome")
+    achado = _ref(ctx, Tomador, v, "nome")
+    return None if achado is not None and achado.eh_prospect else achado  # prospect não é cliente
 
 
 def _contrato(ctx, v):

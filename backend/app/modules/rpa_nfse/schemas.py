@@ -143,6 +143,9 @@ class TomadorIn(BaseModel):
     contatos: list[ContatoIn] = []
     telefones: list[TelefoneIn] = []
     ativo: bool = True
+    # modelo do PDF da NH/ND (Configurações › Modelo de Notas); vazio = o padrão. Fora do pedido = não muda
+    modelo_nh_id: int | None = None
+    modelo_nd_id: int | None = None
 
     _d = field_validator("cpf_cnpj", "cep", "im")(_digitos)
 
@@ -170,6 +173,10 @@ class TomadorOut(Schema):
     contatos: list[dict[str, Any]] = []
     telefones: list[dict[str, Any]] = []
     pessoa_id: int | None = None  # a Pessoa do cliente no cadastro único (1:1)
+    eh_prospect: bool = False  # Comercial: ainda não é cliente (não sai nas telas de cliente)
+    convertido_em: date | None = None  # veio do Comercial: quando virou cliente
+    modelo_nh_id: int | None = None  # vazio = o modelo padrão da NH
+    modelo_nd_id: int | None = None  # vazio = o modelo padrão da ND
     incompleto: bool = False
     qtd_notas: int = 0
     valor_acumulado: Decimal = Decimal(0)

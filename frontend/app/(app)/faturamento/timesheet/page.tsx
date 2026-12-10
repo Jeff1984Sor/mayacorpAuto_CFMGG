@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { ChartCard, EIXO, GRADE, TooltipCaixa } from "@/components/dashboard/ui";
 import { ClientesMulti, type ClienteEscolhido } from "@/components/faturamento/clientes-multi";
 import { useProfissionais } from "@/components/faturamento/dialogos";
+import { AvisoPeriodo, useDataFechada } from "@/components/faturamento/periodo-aberto";
 import { EnriquecerIA, erroHoras, HorasInput, minutosDe } from "@/components/faturamento/horas-input";
 import { CasoCombo, useCasosSelect } from "@/components/faturamento/tarefas";
 import { Stat } from "@/components/financeiro/ui";
@@ -127,6 +128,7 @@ function LancarHoras() {
   const caso = casos.data?.find((c) => c.id === f.caso_id);
   const prof = profs.data?.find((p) => String(p.id) === f.profissional_id);
   const minutos = minutosDe(f.horas);
+  const fechado = useDataFechada(f.profissional_id ? Number(f.profissional_id) : null, f.data); // período de lançamento
   const salvar = useMutation({
     mutationFn: () =>
       api.post(`/faturamento/casos/${f.caso_id}/timesheet`, {
@@ -159,6 +161,7 @@ function LancarHoras() {
           if (!f.caso_id) return toast.error("Escolha o caso.");
           if (erroHoras(f.horas)) return;
           if (f.descricao.trim().length < 2) return toast.error("Descreva o que foi feito.");
+          if (fechado) return toast.error(fechado);
           salvar.mutate();
         }}
       >
@@ -202,10 +205,11 @@ function LancarHoras() {
               <AlertTriangle className="size-3.5" /> {a}
             </span>
           ))}
-          <Button type="submit" className="ml-auto" disabled={salvar.isPending}>
+          <Button type="submit" className="ml-auto" disabled={salvar.isPending || !!fechado}>
             <Plus /> Lançar
           </Button>
         </div>
+        <AvisoPeriodo profissionalId={f.profissional_id ? Number(f.profissional_id) : null} data={f.data} className="mt-3" />
       </form>
     </section>
   );
@@ -224,6 +228,10 @@ function EditarDialog({ linha, onClose }: { linha: Linha | null; onClose: () => 
     setTentou(false);
   }, [linha]);
   /* eslint-enable react-hooks/set-state-in-effect */
+  // período de lançamento: a data de antes e a nova precisam estar abertas
+  const fechadoAntes = useDataFechada(linha?.profissional_id, linha?.data ?? "");
+  const fechadoNovo = useDataFechada(f.profissional_id ? Number(f.profissional_id) : null, f.data);
+  const fechado = fechadoAntes ?? fechadoNovo;
   const salvar = useMutation({
     mutationFn: () =>
       api.put(`/faturamento/timesheet/${linha!.id}`, {
@@ -252,6 +260,7 @@ function EditarDialog({ linha, onClose }: { linha: Linha | null; onClose: () => 
         setTentou(true);
         if (erroHoras(f.horas)) return;
         if (f.descricao.trim().length < 2) return toast.error("Descreva o que foi feito.");
+        if (fechado) return toast.error(fechado);
         salvar.mutate();
       }}
     >
@@ -277,6 +286,7 @@ function EditarDialog({ linha, onClose }: { linha: Linha | null; onClose: () => 
         <label className="flex items-center gap-2 text-sm sm:col-span-6">
           <Switch checked={f.faturavel} onCheckedChange={(v) => setF({ ...f, faturavel: v })} aria-label="Faturável" /> Faturável
         </label>
+        <AvisoPeriodo profissionalId={f.profissional_id ? Number(f.profissional_id) : null} data={fechadoAntes ? (linha?.data ?? "") : f.data} className="sm:col-span-6" />
       </div>
     </FormDialog>
   );

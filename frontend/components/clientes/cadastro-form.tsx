@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2, MapPin } from "lucide-react";
+import { FileText, Loader2, MapPin } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -28,6 +28,7 @@ import { useCep } from "@/hooks/use-cep";
 import { preencherVazios, useCnpj } from "@/hooks/use-cnpj";
 import { destacarCampos } from "@/hooks/use-ia";
 import { cep as fmtCep, documento } from "@/lib/format";
+import { NOME_TIPO, type TipoModeloNota, useModelosNota } from "@/lib/modelos-nota";
 import type { TomadorOut } from "@/lib/types";
 import { docValido, soDigitos } from "@/lib/validacao";
 
@@ -54,6 +55,9 @@ const schema = z
     emails: z.array(z.email("E-mail inválido")),
     telefone: z.string().optional(),
     observacoes: z.string().optional(),
+    // modelo do PDF da NH/ND ("" = o padrão do tipo, gravado vazio)
+    modelo_nh_id: z.string().optional(),
+    modelo_nd_id: z.string().optional(),
   })
   .superRefine((v, ctx) => {
     if (v.tipo !== "EX" && v.cpf_cnpj && !docValido(v.cpf_cnpj))
@@ -76,11 +80,19 @@ const vazio: Form = {
   emails: [],
   telefone: "",
   observacoes: "",
+  modelo_nh_id: "",
+  modelo_nd_id: "",
 };
 
 /** O corpo de POST/PUT /nfse/tomadores (o PUT substitui as listas: elas vão sempre, completas). */
-export type CorpoCadastro = Omit<Form, "cpf_cnpj" | "cep"> &
-  ReturnType<typeof paraApi> & { cpf_cnpj: string | null; cep: string | null; ativo: boolean };
+export type CorpoCadastro = Omit<Form, "cpf_cnpj" | "cep" | "modelo_nh_id" | "modelo_nd_id"> &
+  ReturnType<typeof paraApi> & {
+    cpf_cnpj: string | null;
+    cep: string | null;
+    ativo: boolean;
+    modelo_nh_id: number | null;
+    modelo_nd_id: number | null;
+  };
 
 /**
  * Estado do cadastro do cliente: campos, listas (endereços, contatos, telefones), busca do CNPJ na Receita, busca
@@ -183,6 +195,8 @@ export function useCadastroCliente({
             cep: fmtCep(cliente.cep),
             emails: cliente.emails ?? [],
             tipo: cliente.tipo,
+            modelo_nh_id: cliente.modelo_nh_id ? String(cliente.modelo_nh_id) : "",
+            modelo_nd_id: cliente.modelo_nd_id ? String(cliente.modelo_nd_id) : "",
           } as Form)
         : vazio,
     );
@@ -205,6 +219,8 @@ export function useCadastroCliente({
     ...v,
     cpf_cnpj: soDigitos(v.cpf_cnpj) || null,
     cep: soDigitos(v.cep) || null,
+    modelo_nh_id: v.modelo_nh_id ? Number(v.modelo_nh_id) : null,
+    modelo_nd_id: v.modelo_nd_id ? Number(v.modelo_nd_id) : null,
     ...paraApi(listas),
     ativo: cliente?.ativo ?? true,
   });
@@ -314,7 +330,59 @@ function CadastroDados({ cad, dicaEmails }: { cad: CadastroCliente; dicaEmails?:
       <Field label="Observações" className="sm:col-span-6">
         <Textarea rows={2} {...f.register("observacoes")} />
       </Field>
+      <ModelosDaNota cad={cad} />
     </fieldset>
+  );
+}
+
+/** Modelo do PDF da NH e da ND do cliente (Configurações › Modelo de Notas). Vazio = o padrão de cada tipo. */
+function ModelosDaNota({ cad }: { cad: CadastroCliente }) {
+  const { f } = cad;
+  const modelos = useModelosNota();
+  const opcoes = (tipo: TipoModeloNota, atual: string | undefined) => {
+    const doTipo = (modelos.data ?? []).filter((m) => m.tipo === tipo);
+    const padrao = doTipo.find((m) => m.padrao);
+    const outros = doTipo.filter((m) => !m.padrao && (m.ativo || String(m.id) === atual));
+    return (
+      <>
+        <option value="">{padrao ? `${padrao.nome} (padrão)` : `${NOME_TIPO[tipo]} (padrão)`}</option>
+        {outros.map((m) => (
+          <option key={m.id} value={String(m.id)}>
+            {m.nome}
+            {m.ativo ? "" : " (desativado: sai o padrão)"}
+          </option>
+        ))}
+      </>
+    );
+  };
+  // controlado: as opções chegam depois do reset. Escolher o modelo que é o padrão grava vazio (segue o padrão)
+  const campo = (nome: "modelo_nh_id" | "modelo_nd_id", tipo: TipoModeloNota) => ({
+    value: f.watch(nome) ?? "",
+    onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const padrao = (modelos.data ?? []).find((m) => m.tipo === tipo && m.padrao);
+      f.setValue(nome, padrao && e.target.value === String(padrao.id) ? "" : e.target.value, { shouldDirty: true });
+    },
+  });
+  return (
+    <>
+      <div className="flex items-center gap-2 border-t pt-4 sm:col-span-6">
+        <span className="grid size-7 place-items-center rounded-lg bg-brand/10 text-info-ink">
+          <FileText className="size-3.5" />
+        </span>
+        <p className="text-sm font-semibold">Modelo das notas</p>
+        <span className="text-xs text-muted-foreground">o PDF da NH e da ND deste cliente · modelos em Configurações › Modelo de Notas</span>
+      </div>
+      <Field label="Modelo da NH" className="sm:col-span-3">
+        <NativeSelect {...campo("modelo_nh_id", "honorarios")} disabled={modelos.isPending}>
+          {opcoes("honorarios", f.watch("modelo_nh_id"))}
+        </NativeSelect>
+      </Field>
+      <Field label="Modelo da ND" className="sm:col-span-3">
+        <NativeSelect {...campo("modelo_nd_id", "despesas")} disabled={modelos.isPending}>
+          {opcoes("despesas", f.watch("modelo_nd_id"))}
+        </NativeSelect>
+      </Field>
+    </>
   );
 }
 

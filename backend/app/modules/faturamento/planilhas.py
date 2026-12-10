@@ -177,6 +177,9 @@ async def importar_contratos(ctx: Operador, arquivo: UploadFile = File(...)):
             tom = ctx.db.scalar(select(Tomador).where(Tomador.tenant_id == ctx.tenant_id, Tomador.cpf_cnpj == doc))
         if not tom and cli_nome:
             tom = _por_nome(ctx, Tomador, cli_nome)
+        if tom is not None and tom.eh_prospect:
+            erros.append(f"Linha {i}: “{tom.nome}” ainda é um prospect. Converta o prospect em cliente antes.")
+            continue
         if not nome:
             erros.append(f"Linha {i}: falta o nome do contrato.")
             continue

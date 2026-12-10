@@ -122,7 +122,7 @@ def alertar(db: Session, tenant_id: int, tipo: str, mensagem: str, *, severidade
 
 
 def clientes(db: Session, tenant_id: int) -> list[Tomador]:
-    return list(db.scalars(select(Tomador).where(Tomador.tenant_id == tenant_id)))
+    return list(db.scalars(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.so_clientes())))
 
 
 # ------------------------------------------------------------------------------------------------------ varredura
@@ -413,7 +413,8 @@ def substituir_partes(db: Session, p: Processo, partes: list[dict], oabs_conta: 
     decisoes = [(v, v.parte.pessoa_id) for v in p.vinculos if v.parte_id and v.status in ("confirmado", "rejeitado")]
     sem_doc = {x.pessoa.nome_normalizado: x.pessoa for x in p.partes if not x.pessoa.cpf and not x.pessoa.cnpj
                and not x.pessoa.mesclada_em_id}
-    de_cliente = set(db.scalars(select(Tomador.pessoa_id).where(Tomador.pessoa_id.in_([x.id for x in sem_doc.values()])))
+    de_cliente = set(db.scalars(select(Tomador.pessoa_id).where(Tomador.pessoa_id.in_([x.id for x in sem_doc.values()]),
+                                                      Tomador.so_clientes()))
                      ) if sem_doc else set()
     # o documento da pessoa de um cliente vem do cadastro do cliente, não do tribunal
     anteriores = {nome: pes for nome, pes in sem_doc.items() if nome and pes.id not in de_cliente}

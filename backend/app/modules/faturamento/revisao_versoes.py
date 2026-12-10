@@ -185,11 +185,13 @@ def restaurar(db: Session, rev: Revisao, versao: RevisaoVersao, usuario: Usuario
                                              data=_data(v["data"]), descricao=v["descricao"], valor=Decimal(v["valor"]),
                                              valor_original=Decimal(v.get("valor_original") or v["valor"]),
                                              excluido=v["excluido"], manual=True))
+            elif v["tipo"] == "limite":
+                pass  # linha automática dos limites da regra: o cálculo abaixo refaz (ou não, se não couber mais)
             elif not v["excluido"]:
                 avisos.append(f"“{nome}” não voltou: o lançamento foi apagado do caso.")
             continue
         if not v["excluido"] and cur.excluido:
-            if cur.tipo != "avulso":
+            if cur.tipo not in ("avulso", "limite"):
                 if livres is None:
                     livres = {p.chave for p in service.disponiveis_para_revisao(db, rev)}
                 if chave not in livres:
@@ -213,6 +215,9 @@ def restaurar(db: Session, rev: Revisao, versao: RevisaoVersao, usuario: Usuario
         if chave not in alvo and not cur.excluido:
             cur.excluido = True
     rev.observacao = versao.observacao
+    from app.modules.faturamento import limites
+
+    limites.recalcular_revisao(db, rev)  # limites da regra por hora: refeitos sobre as horas restauradas
     texto = f"Restaurada a versão {versao.numero} ({ROTULOS.get(versao.tipo, versao.tipo)})."
     r = _retrato(db, rev)
     u = ultima(db, rev)

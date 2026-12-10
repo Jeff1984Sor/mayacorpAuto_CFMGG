@@ -9,6 +9,7 @@ import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { ClientesMulti, type ClienteEscolhido } from "@/components/faturamento/clientes-multi";
+import { ResumosLimites } from "@/components/faturamento/limites-regra";
 import { SearchInput } from "@/components/mayacorp/data-table";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { EmptyState } from "@/components/mayacorp/empty-state";
@@ -59,7 +60,7 @@ const COR_TIPO: Record<string, "brand" | "success" | "warning" | "neutral" | "in
 };
 
 function Tri({ itens, sel, onChange, rotulo }: { itens: ItemPendente[]; sel: Set<string>; onChange: (v: boolean) => void; rotulo: string }) {
-  const validos = itens.filter((i) => !i.aviso);
+  const validos = itens.filter((i) => !i.aviso && !i.automatico);
   const n = validos.filter((i) => sel.has(i.chave)).length;
   return (
     <Checkbox
@@ -88,7 +89,13 @@ function LinhaItem({ i, sel, onToggle, contratoId, clienteId }: { i: ItemPendent
   return (
     <tr className={cn("text-sm transition-colors", aviso ? "bg-warning/6" : sel ? "bg-brand/[0.04]" : "hover:bg-accent/30")}>
       <td className="py-2 pr-2 pl-12">
-        <Checkbox checked={sel} disabled={aviso} onCheckedChange={(v) => onToggle(!!v)} aria-label={`Selecionar ${i.descricao}`} />
+        {i.automatico ? (
+          <span title="Entra sozinha com as horas da regra; o valor é refeito sobre o que for escolhido" className="grid size-4 place-items-center rounded-sm border border-dashed text-[10px] text-muted-foreground">
+            A
+          </span>
+        ) : (
+          <Checkbox checked={sel} disabled={aviso} onCheckedChange={(v) => onToggle(!!v)} aria-label={`Selecionar ${i.descricao}`} />
+        )}
       </td>
       <td className="px-2 py-2 font-mono text-xs whitespace-nowrap text-muted-foreground">{data(i.data)}</td>
       <td className="max-w-40 px-2 py-2 text-xs">
@@ -104,6 +111,8 @@ function LinhaItem({ i, sel, onToggle, contratoId, clienteId }: { i: ItemPendent
         <div className="flex items-start gap-2">
           <Pill tom={COR_TIPO[i.tipo] ?? "neutral"}>{rotuloTipoItem(i.tipo)}</Pill>
           <span className="line-clamp-2">{i.descricao}</span>
+          {i.automatico && <Pill tom="info">automático</Pill>}
+          {i.oculto && <Pill tom="neutral">não sai na NH</Pill>}
         </div>
         {i.detalhe && <p className="mt-1 text-xs text-muted-foreground">{i.detalhe}</p>}
         {aviso && (
@@ -276,7 +285,8 @@ export default function ItensAFaturarPage() {
   const marcar = (itens: ItemPendente[], v: boolean) =>
     setSel((s) => {
       const n = new Set(s);
-      itens.filter((i) => !i.aviso).forEach((i) => (v ? n.add(i.chave) : n.delete(i.chave)));
+      // linhas dos limites da regra (automático) não se marcam: vêm sozinhas com as horas escolhidas
+      itens.filter((i) => !i.aviso && !i.automatico).forEach((i) => (v ? n.add(i.chave) : n.delete(i.chave)));
       return n;
     });
   const itensDo = (c: ClientePendente) => c.contratos.flatMap((k) => k.itens);
@@ -526,6 +536,11 @@ export default function ItensAFaturarPage() {
                               <tr className="border-b">
                                 <td colSpan={4} className="p-0">
                                   <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                                    {!!k.limites?.length && (
+                                      <div className="px-4 pt-2 pl-12">
+                                        <ResumosLimites resumos={k.limites} />
+                                      </div>
+                                    )}
                                     <table className="w-full">
                                       <thead className="text-left text-[11px] text-muted-foreground">
                                         <tr>

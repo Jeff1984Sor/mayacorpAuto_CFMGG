@@ -82,7 +82,14 @@ def _out(ctx, r: Revisao) -> RevisaoOut:
     return RevisaoOut(**_resumo(ctx, r), observacao=r.observacao, nota_interna=r.nota_interna, responsavel_id=r.responsavel_id,
                       ia_analise=r.ia_analise, eventos=list(reversed(r.eventos or [])), itens=itens, casos=casos,
                       total_horas=sum((i.quantidade or 0 for i in r.itens if i.tipo == "hora" and not i.excluido), Decimal(0)),
-                      retencao=_retencao(ctx, r))
+                      retencao=_retencao(ctx, r), limites=_limites(ctx, r))
+
+
+def _limites(ctx, r: Revisao) -> list[dict]:
+    """Regras por hora com limites nesta revisão: saldos e faturado × limite/estimativa (limites.py)."""
+    from app.modules.faturamento import limites
+
+    return limites.resumos_da_revisao(ctx.db, r) if r.aba == "honorarios" else []
 
 
 def _retencao(ctx, r: Revisao) -> dict | None:

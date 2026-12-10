@@ -381,7 +381,7 @@ def _cadastros(db: Session, conc: Conciliacao) -> _Cadastros:
         regras=list(db.scalars(select(ConciliacaoRegra).where(ConciliacaoRegra.tenant_id == t).order_by(ConciliacaoRegra.id))),
         fornecedores=list(db.scalars(select(Fornecedor).where(Fornecedor.tenant_id == t, Fornecedor.ativo))),
         funcionarios=list(db.scalars(select(Usuario).where(Usuario.tenant_id == t, Usuario.ativo))),
-        clientes=list(db.scalars(select(Tomador).where(Tomador.tenant_id == t))),
+        clientes=list(db.scalars(select(Tomador).where(Tomador.tenant_id == t, Tomador.so_clientes()))),
         conta=conc.conta, cat_honorarios=cfg.categoria_honorarios_id)
 
 

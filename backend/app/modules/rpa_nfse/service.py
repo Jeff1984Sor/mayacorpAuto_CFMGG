@@ -410,6 +410,10 @@ def sincronizar_tomador(db: Session, tenant_id: int, rps: Rps) -> None:
     if not doc:
         return
     cad = db.scalar(select(Tomador).where(Tomador.tenant_id == tenant_id, Tomador.cpf_cnpj == doc))
+    if cad is not None and cad.eh_prospect:  # a NFS-e saiu para ele: o prospect do Comercial vira cliente
+        from app.modules.crm import service as crm
+
+        crm.converter_automatico(db, cad, "NFS-e emitida no lote")
     if cad is None:
         cad = Tomador(tenant_id=tenant_id, tipo=tom.get("tipo") or "PJ", nome=tom.get("nome") or "", cpf_cnpj=doc, emails=[])
         db.add(cad)

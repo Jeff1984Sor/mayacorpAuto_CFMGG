@@ -133,7 +133,8 @@ def _processos(db: Session, tenant_id: int, r: Resultado) -> None:
 def _parte_contraria(db: Session, tenant_id: int, r: Resultado) -> None:
     """Passo 4: a parte contrária em texto livre vira Pessoa sem documento e parte do caso."""
     sem_doc: dict[str, Pessoa] = {}
-    de_cliente = set(db.scalars(select(Tomador.pessoa_id).where(Tomador.tenant_id == tenant_id, Tomador.pessoa_id.is_not(None))))
+    de_cliente = set(db.scalars(select(Tomador.pessoa_id).where(Tomador.tenant_id == tenant_id, Tomador.pessoa_id.is_not(None),
+                                                       Tomador.so_clientes())))
     avisados: set[tuple[int, int]] = set()
     for c in db.scalars(select(Caso).where(Caso.tenant_id == tenant_id, Caso.parte_contraria.is_not(None)).order_by(Caso.numero)):
         texto = (c.parte_contraria or "").strip()

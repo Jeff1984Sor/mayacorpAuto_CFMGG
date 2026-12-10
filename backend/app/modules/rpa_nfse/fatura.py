@@ -280,7 +280,7 @@ def _hhmm(minutos: int | None) -> str:
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
-def _detalhes_dos_itens(fat: Fatura, itens: list) -> dict:
+def _detalhes_dos_itens(fat: Fatura, itens: list, rotulo_caso: str = "Caso") -> dict:
     """Para o PDF: por item, quem trabalhou, o cargo (categoria), os minutos exatos e a descrição do lançamento de
     horas; e a linha "Caso: #n • campo: valor" de cada caso (campos adicionais, como Segurado/Produto/Aviso)."""
     from sqlalchemy import select
@@ -291,7 +291,8 @@ def _detalhes_dos_itens(fat: Fatura, itens: list) -> dict:
 
     db = object_session(fat)
     out: dict = {"itens": {}, "casos": []}
-    if db is None:
+    if db is None:  # fatura em memória (prévia do modelo): minutos pela quantidade
+        out["itens"] = {i.id: {"minutos": int(round(i.quantidade * 60))} for i in itens if i.tipo == "hora" and i.quantidade}
         return out
     ids = [i.id for i in itens if i.tipo == "hora"]
     if ids:
@@ -309,7 +310,7 @@ def _detalhes_dos_itens(fat: Fatura, itens: list) -> dict:
                                  .order_by(CampoAdicional.ordem, CampoAdicional.id)))
         for c in sorted(casos.values(), key=lambda c: c.numero):
             valores = c.campos or {}
-            partes = [f"<b>Caso:</b> #{c.numero}"]
+            partes = [f"<b>{rotulo_caso}:</b> #{c.numero}"]
             for campo in campos:
                 v = valores.get(str(campo.id), valores.get(campo.id))
                 if v not in (None, "", []):
@@ -345,16 +346,79 @@ def _bloco_campos_do_cliente(fat: Fatura, estilo, largura, cor) -> list:
     return [t, Spacer(1, 4 * mm)]
 
 
-def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
+# Rótulos fixos do PDF por idioma do modelo (Configurações › Modelo de Notas). Datas dd/mm/aaaa e R$ nos dois.
+ROTULOS_PDF: dict[str, dict[str, str]] = {
+    "pt": {
+        "emissao": "Emissão", "vencimento": "Vencimento", "documento": "Documento nº", "nota_fiscal": "Nota Fiscal",
+        "paga_em": "PAGA EM", "cancelada": "CANCELADA",
+        "simulacao": "SIMULAÇÃO — documento de demonstração, sem valor de cobrança",
+        "cliente": "Cliente", "contrato": "Contrato", "caso": "Caso", "nfse": "NFS-e",
+        "nfse_anterior": "emitida no sistema anterior", "rps": "RPS", "lote": "Lote", "verificacao": "Verificação NFS-e",
+        "data": "Data", "integrante": "Integrante", "categoria": "Categoria", "hora_prof": "Hora Prof.", "horas": "Horas",
+        "valor": "Valor (R$)", "descricao": "Descrição", "subtotal_de": "Subtotal", "sem_contrato": "Sem contrato",
+        "sem_caso": "Sem caso", "sem_profissional": "Sem profissional", "total_horas": "Total de horas",
+        "liquido": "Valores lançados (líquido)", "gross_up": "Tributos retidos (gross up)", "subtotal": "Subtotal",
+        "desconto": "Desconto", "juros": "Juros/multa", "total_honorarios": "Total de honorários",
+        "desc_tributos": "Descrição dos tributos", "tributos_retidos": "Tributos retidos", "valor_a_pagar": "VALOR A PAGAR",
+        "total_a_pagar": "TOTAL A PAGAR", "dados_pagamento": "Dados para pagamento",
+        "forma_pagamento": "Forma de pagamento", "banco": "Banco", "agencia": "Agência", "conta": "Conta",
+        "favorecido": "Favorecido", "chave_pix": "Chave PIX", "pix_copia": "PIX copia e cola",
+        "pagina": "Página {n} de {t}", "tel": "Tel",
+    },
+    "en": {
+        "emissao": "Issue date", "vencimento": "Due date", "documento": "Document no.", "nota_fiscal": "Tax invoice",
+        "paga_em": "PAID ON", "cancelada": "CANCELLED",
+        "simulacao": "SIMULATION — demonstration document, not a valid bill",
+        "cliente": "Client", "contrato": "Engagement", "caso": "Matter", "nfse": "NFS-e",
+        "nfse_anterior": "issued in the previous system", "rps": "RPS", "lote": "Batch",
+        "verificacao": "NFS-e verification", "data": "Date", "integrante": "Professional", "categoria": "Position",
+        "hora_prof": "Hourly rate", "horas": "Hours", "valor": "Amount (R$)", "descricao": "Description",
+        "subtotal_de": "Subtotal", "sem_contrato": "No engagement", "sem_caso": "No matter",
+        "sem_profissional": "No professional", "total_horas": "Total hours", "liquido": "Amounts billed (net)",
+        "gross_up": "Withheld taxes (gross up)", "subtotal": "Subtotal", "desconto": "Discount",
+        "juros": "Interest/late fee", "total_honorarios": "Total fees", "desc_tributos": "Withheld taxes",
+        "tributos_retidos": "Withheld taxes", "valor_a_pagar": "AMOUNT DUE", "total_a_pagar": "TOTAL DUE",
+        "dados_pagamento": "Payment details", "forma_pagamento": "Payment method", "banco": "Bank",
+        "agencia": "Branch", "conta": "Account", "favorecido": "Payee", "chave_pix": "PIX key",
+        "pix_copia": "PIX copy and paste", "pagina": "Page {n} of {t}", "tel": "Phone",
+    },
+}
+FORMAS_EN = {"boleto": "Bank slip (boleto)", "pix": "PIX", "transferencia": "Bank transfer / deposit", "cartao": "Card",
+             "outro": "Other"}
+
+
+def _texto_livre(texto: str | None, valores: dict[str, str]) -> str:
+    """Texto digitado no modelo: variáveis trocadas, sem marcação (o & não quebra o PDF), quebras de linha mantidas."""
+    from html import escape
+
+    from app.modules.faturamento.modelos_nota import preencher
+
+    return escape(preencher(texto, valores), quote=False).replace("\n", "<br/>")
+
+
+def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse, modelo=None) -> bytes:
+    """PDF da fatura desenhado pelo modelo de nota (o do cliente para o tipo, senão o padrão: modelos_nota.py).
+    O padrão (tudo ligado, sem agrupamento, português) é o desenho de sempre."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
     from reportlab.platypus import HRFlowable, Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from sqlalchemy.orm import object_session
+
+    from app.modules.faturamento import modelos_nota
+
+    sessao = object_session(fat)
+    m = modelo if modelo is not None else modelos_nota.modelo_da_fatura(sessao, fat)
+    R = ROTULOS_PDF.get(m.idioma or "pt", ROTULOS_PDF["pt"])
 
     DARK, TX, CINZA = colors.HexColor("#333333"), colors.HexColor("#222222"), colors.HexColor("#666666")
     DESTAQUE = colors.HexColor(ident.cor_destaque) if ident and ident.cor_destaque else colors.HexColor("#1E2D6B")
+    try:  # cor do modelo: título e valor a pagar (vazio = o cinza escuro de sempre)
+        COR = colors.HexColor(m.cor_destaque) if m.cor_destaque else DARK
+    except ValueError:
+        COR = DARK
     LARG = 174 * mm
     ss = getSampleStyleSheet()
     p = ParagraphStyle("p", parent=ss["Normal"], fontName="Helvetica", fontSize=8, leading=11, textColor=TX)
@@ -364,7 +428,7 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
     p_th = ParagraphStyle("th", parent=p, fontName="Helvetica-Bold", fontSize=7, textColor=DARK)
     p_th_r = ParagraphStyle("thr", parent=p_th, alignment=TA_RIGHT)
     p_nome = ParagraphStyle("nome", parent=p, fontName="Helvetica-Bold", fontSize=10, textColor=DARK)
-    p_tit = ParagraphStyle("tit", parent=p, fontName="Helvetica-Bold", fontSize=12, textColor=DARK)
+    p_tit = ParagraphStyle("tit", parent=p, fontName="Helvetica-Bold", fontSize=12, textColor=COR)
     p_total = ParagraphStyle("tot", parent=p, fontName="Helvetica-Bold", fontSize=11, alignment=TA_RIGHT, textColor=DESTAQUE)
 
     def linha(esp=0.7, antes=3, depois=3, cor=DARK):
@@ -374,24 +438,27 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
         return x.strftime("%d/%m/%Y") if x else "----"
 
     e, nota = fat.emissora, fat.nfse
-    despesas = fat.tipo == TipoFatura.despesas
     tom = dados_cliente(fat)
+    vars_ = modelos_nota.variaveis_da_fatura(fat, tom)
+    titulo_txt = modelos_nota.preencher(m.titulo, vars_) or fat.codigo
     story = []
 
     # ---- cabeçalho: emitente + logo do escritório
     emp = [Paragraph(e.razao_social, p_nome)]
     det = [f"CNPJ: {formatar_documento(e.cnpj)}", f"I.M.: {e.ccm}"]
     emp.append(Paragraph(" &nbsp;•&nbsp; ".join(det), p_sm))
-    l1 = ", ".join(x for x in [e.logradouro, e.numero, e.complemento] if x)
-    l2 = " - ".join(x for x in [e.bairro, e.cidade, e.uf] if x) + (f" - CEP {e.cep[:5]}-{e.cep[5:]}" if e.cep else "")
-    for t in (l1, l2):
-        if t:
-            emp.append(Paragraph(t, p_sm))
-    contato = " &nbsp;•&nbsp; ".join(x for x in [f"Tel: {e.telefone}" if e.telefone else "", e.email or ""] if x)
-    if contato:
-        emp.append(Paragraph(contato, p_sm))
+    if m.mostrar_emitente:
+        l1 = ", ".join(x for x in [e.logradouro, e.numero, e.complemento] if x)
+        l2 = " - ".join(x for x in [e.bairro, e.cidade, e.uf] if x) + (f" - CEP {e.cep[:5]}-{e.cep[5:]}" if e.cep else "")
+        for t in (l1, l2):
+            if t:
+                emp.append(Paragraph(t, p_sm))
+        contato = " &nbsp;•&nbsp; ".join(x for x in [f"{R['tel']}: {e.telefone}" if e.telefone else "", e.email or ""] if x)
+        if contato:
+            emp.append(Paragraph(contato, p_sm))
     logo = ""
-    if ident and ident.logo_path and Path(ident.logo_path).exists() and not ident.logo_path.lower().endswith(".svg"):
+    if (m.mostrar_logo and ident and ident.logo_path and Path(ident.logo_path).exists()
+            and not ident.logo_path.lower().endswith(".svg")):
         try:
             logo = Image(ident.logo_path)
             ratio = logo.imageWidth / float(logo.imageHeight or 1)
@@ -406,78 +473,63 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
     story += [head, linha(1.0, 6, 8)]
 
     # ---- título + meta
-    meta = [[Paragraph("Emissão", p_sm), Paragraph(f"<b>{d(fat.data_emissao)}</b>", p_sm_r)],
-            [Paragraph("Vencimento", p_sm), Paragraph(f"<b>{d(fat.data_vencimento)}</b>", p_sm_r)],
-            [Paragraph("Documento nº", p_sm), Paragraph(f"<b>{fat.codigo}</b>", p_sm_r)]]
+    meta = [[Paragraph(R["emissao"], p_sm), Paragraph(f"<b>{d(fat.data_emissao)}</b>", p_sm_r)],
+            [Paragraph(R["vencimento"], p_sm), Paragraph(f"<b>{d(fat.data_vencimento)}</b>", p_sm_r)],
+            [Paragraph(R["documento"], p_sm), Paragraph(f"<b>{fat.codigo}</b>", p_sm_r)]]
     if nota:
-        meta.append([Paragraph("Nota Fiscal", p_sm), Paragraph(f"<b>{nota.numero}</b>", p_sm_r)])
+        meta.append([Paragraph(R["nota_fiscal"], p_sm), Paragraph(f"<b>{nota.numero}</b>", p_sm_r)])
     mt = Table(meta, colWidths=[28 * mm, 30 * mm])
     mt.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
                             ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-    titulo = [Paragraph("Nota de Despesas" if despesas else "Nota de Honorários", p_tit)]
-    if despesas:
-        titulo.append(Paragraph("Reembolso de despesas · documento não fiscal", p_sm))
+    titulo = [Paragraph(_texto_livre(m.titulo, vars_) or fat.codigo, p_tit)]
+    if m.subtitulo:
+        titulo.append(Paragraph(_texto_livre(m.subtitulo, vars_), p_sm))
     tit = Table([[titulo, mt]], colWidths=[LARG - 58 * mm, 58 * mm])
     tit.setStyle(TableStyle([("VALIGN", (0, 0), (0, 0), "MIDDLE"), ("VALIGN", (1, 0), (1, 0), "TOP"),
                              ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
     story += [tit, linha(1.2, 8, 10)]
 
-    selo = {"paga": (f"PAGA EM {d(fat.pago_em)}", "#1A8F5E"), "cancelada": ("CANCELADA", "#C94343")}.get(fat.status.value)
+    selo = {"paga": (f"{R['paga_em']} {d(fat.pago_em)}", "#1A8F5E"), "cancelada": (R["cancelada"], "#C94343")}.get(fat.status.value)
     if selo:
         story += [Paragraph(f"<b>{selo[0]}</b>", ParagraphStyle("selo", parent=p, textColor=colors.HexColor(selo[1]))),
                   Spacer(1, 3 * mm)]
     if nota and nota.simulada:
-        story += [Paragraph("<b>SIMULAÇÃO — documento de demonstração, sem valor de cobrança</b>",
+        story += [Paragraph(f"<b>{R['simulacao']}</b>",
                             ParagraphStyle("sim", parent=p_sm, textColor=colors.HexColor("#C94343"))), Spacer(1, 2 * mm)]
 
     # ---- cliente
     doc = formatar_documento(tom.get("cpf_cnpj"))
-    story.append(Paragraph(f"<b>Cliente:</b> {tom.get('nome', '')}" + (f" &nbsp;•&nbsp; {'CPF' if len(tom.get('cpf_cnpj') or '') == 11 else 'CNPJ'}: {doc}" if doc else ""), p_sm))
+    story.append(Paragraph(f"<b>{R['cliente']}:</b> {tom.get('nome', '')}" + (f" &nbsp;•&nbsp; {'CPF' if len(tom.get('cpf_cnpj') or '') == 11 else 'CNPJ'}: {doc}" if doc else ""), p_sm))
     end = " - ".join(x for x in [", ".join(x for x in [tom.get("logradouro"), tom.get("numero")] if x),
                                  tom.get("bairro"), tom.get("cidade"), tom.get("uf")] if x)
-    if end:
+    if end and m.mostrar_endereco_cliente:
         story.append(Paragraph(end, p_sm))
-    if fat.contrato_id and (contrato := _contrato(fat)):
-        story.append(Paragraph(f"<b>Contrato:</b> #{contrato.numero} — {contrato.nome}", p_sm))
-    if nota and service.nota_migrada(nota):
-        story.append(Paragraph(f"<b>NFS-e:</b> {nota.numero} &nbsp;•&nbsp; emitida no sistema anterior", p_sm))
-    elif nota:
-        story.append(Paragraph(f"<b>RPS:</b> {nota.rps.serie}-{nota.rps.numero} &nbsp;•&nbsp; <b>Lote:</b> #{nota.rps.lote.numero:04d} "
-                               f"&nbsp;•&nbsp; <b>Verificação NFS-e:</b> {nota.cod_verificacao}", p_sm))
+    if m.mostrar_contrato and fat.contrato_id and (contrato := _contrato(fat)):
+        story.append(Paragraph(f"<b>{R['contrato']}:</b> #{contrato.numero} — {contrato.nome}", p_sm))
+    if m.mostrar_rps and nota and service.nota_migrada(nota):
+        story.append(Paragraph(f"<b>{R['nfse']}:</b> {nota.numero} &nbsp;•&nbsp; {R['nfse_anterior']}", p_sm))
+    elif m.mostrar_rps and nota:
+        story.append(Paragraph(f"<b>{R['rps']}:</b> {nota.rps.serie}-{nota.rps.numero} &nbsp;•&nbsp; <b>{R['lote']}:</b> #{nota.rps.lote.numero:04d} "
+                               f"&nbsp;•&nbsp; <b>{R['verificacao']}:</b> {nota.cod_verificacao}", p_sm))
     story.append(Spacer(1, 5 * mm))
+    if m.observacao:  # capa: texto fixo do modelo, antes dos itens
+        story += [Paragraph(_texto_livre(m.observacao, vars_), p_sm), Spacer(1, 4 * mm)]
 
     # ---- item(s)
-    linhas_itens = list(getattr(fat, "itens", []) or [])
-    if linhas_itens:  # fatura de Itens a faturar: uma linha por lançamento, com a descrição completa embaixo
-        extra = _detalhes_dos_itens(fat, linhas_itens)
+    # horas "não demonstradas" pelos limites da regra (faturamento/limites.py) ficam faturadas, mas fora da NH
+    linhas_itens = [i for i in getattr(fat, "itens", []) or [] if not (getattr(i, "limite", None) or {}).get("oculto")]
+    extra = _detalhes_dos_itens(fat, linhas_itens, R["caso"]) if linhas_itens else {"itens": {}, "casos": []}
+    if linhas_itens and m.mostrar_casos:
+        pos = len(story) - (3 if m.observacao else 1)  # as linhas dos casos ficam no bloco do cliente
         for linha_caso in extra["casos"]:
-            story.insert(-1, Paragraph(linha_caso, p_sm))
-        cab = ["Data", "Integrante", "Categoria", "Hora Prof.", "Horas", "Valor (R$)"]
-        itens = [[Paragraph(x, p_th_r if i in (3, 5) else p_th) for i, x in enumerate(cab)]]
-        estilo = [("LINEABOVE", (0, 0), (-1, 0), 1.0, DARK), ("LINEBELOW", (0, 0), (-1, 0), 1.0, DARK),
-                  ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 3),
-                  ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                  ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("LEFTPADDING", (4, 0), (4, -1), 12)]
-        for it in linhas_itens:
-            x = extra["itens"].get(it.id, {})
-            hora = _brl(it.valor_unitario) if it.valor_unitario and it.tipo == "hora" else ""
-            itens.append([Paragraph(d(it.data or it.competencia) if (it.data or it.competencia) else "", p_sm),
-                          Paragraph(x.get("profissional") or it.profissional or "", p_sm),
-                          Paragraph(x.get("categoria") or "", p_sm), Paragraph(hora, p_sm_r),
-                          Paragraph(_hhmm(x.get("minutos")) if x.get("minutos") else "", p_sm),
-                          Paragraph(_brl(it.valor), p_sm_r)])
-            texto = (x.get("descricao") or it.descricao or "").replace("\n", "<br/>")
-            itens.append([Paragraph(texto, p_sm), "", "", "", "", ""])
-            n = len(itens) - 1
-            estilo += [("SPAN", (0, n), (-1, n)), ("LINEBELOW", (0, n), (-1, n), 0.5, colors.HexColor("#BBBBBB")),
-                       ("BOTTOMPADDING", (0, n), (-1, n), 6)]
-        t = Table(itens, colWidths=[22 * mm, 34 * mm, 42 * mm, 24 * mm, 18 * mm, LARG - 140 * mm], repeatRows=1)
-        t.setStyle(TableStyle(estilo))
-        story += [t, Spacer(1, 4 * mm)]
-        total_min = sum(v.get("minutos") or 0 for v in extra["itens"].values())
+            story.insert(pos, Paragraph(linha_caso, p_sm))
+            pos += 1
+    total_min = sum(v.get("minutos") or 0 for v in extra["itens"].values())
+    if linhas_itens and m.itens_modo != "total":  # uma linha por lançamento, com a descrição completa embaixo
+        story += [_tabela_de_itens(fat, m, R, linhas_itens, extra, LARG, d, (p_sm, p_sm_r, p_th, p_th_r), DARK), Spacer(1, 4 * mm)]
     else:
         desc = (fat.descricao or "").replace("\n", "<br/>")
-        itens = [[Paragraph("Descrição", p_th), Paragraph("Valor (R$)", p_th_r)],
+        itens = [[Paragraph(R["descricao"], p_th), Paragraph(R["valor"], p_th_r)],
                  [Paragraph(desc, p), Paragraph(_brl(fat.valor).replace("R$ ", ""), p_r)]]
         t = Table(itens, colWidths=[LARG - 35 * mm, 35 * mm])
         t.setStyle(TableStyle([("LINEABOVE", (0, 0), (-1, 0), 1.0, DARK), ("LINEBELOW", (0, 0), (-1, 0), 1.0, DARK),
@@ -485,76 +537,99 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
         story += [t, Spacer(1, 3 * mm)]
-        total_min = 0
+        if not linhas_itens:
+            total_min = 0
 
-    story += _bloco_campos_do_cliente(fat, p_sm, LARG, DARK)
+    if m.mostrar_campos_cliente:
+        story += _bloco_campos_do_cliente(fat, p_sm, LARG, DARK)
 
     # ---- totais (à direita: total de horas e TOTAL A PAGAR em destaque)
     tot = []
-    if total_min:
-        tot.append([Paragraph("Total de horas", p_sm_r), Paragraph(f"<b>{_hhmm(total_min)}</b>", p_sm_r)])
+    if total_min and m.mostrar_total_horas and (m.col_horas or m.itens_modo == "total"):
+        tot.append([Paragraph(R["total_horas"], p_sm_r), Paragraph(f"<b>{_hhmm(total_min)}</b>", p_sm_r)])
     if fat.gross_up:  # gross up (faturamento/retencao.py): os itens são o líquido; o acréscimo leva ao bruto da nota
-        tot.append([Paragraph("Valores lançados (líquido)", p_sm_r), Paragraph(_brl(fat.valor - fat.gross_up), p_sm_r)])
-        tot.append([Paragraph("Tributos retidos (gross up)", p_sm_r), Paragraph(_brl(fat.gross_up), p_sm_r)])
+        tot.append([Paragraph(R["liquido"], p_sm_r), Paragraph(_brl(fat.valor - fat.gross_up), p_sm_r)])
+        tot.append([Paragraph(R["gross_up"], p_sm_r), Paragraph(_brl(fat.gross_up), p_sm_r)])
     if fat.desconto or fat.juros:
-        tot.append([Paragraph("Subtotal", p_sm_r), Paragraph(_brl(fat.valor), p_sm_r)])
+        tot.append([Paragraph(R["subtotal"], p_sm_r), Paragraph(_brl(fat.valor), p_sm_r)])
     if fat.desconto:
-        tot.append([Paragraph("Desconto", p_sm_r), Paragraph("- " + _brl(fat.desconto), p_sm_r)])
+        tot.append([Paragraph(R["desconto"], p_sm_r), Paragraph("- " + _brl(fat.desconto), p_sm_r)])
     if fat.juros:
-        tot.append([Paragraph("Juros/multa", p_sm_r), Paragraph(_brl(fat.juros), p_sm_r)])
-    from sqlalchemy.orm import object_session
+        tot.append([Paragraph(R["juros"], p_sm_r), Paragraph(_brl(fat.juros), p_sm_r)])
 
-    sessao = object_session(fat)
     retido = retencoes_por_tributo(sessao, fat) if sessao is not None else {}
     estilo_tot = [("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                   ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                   ("RIGHTPADDING", (0, 0), (-1, -1), 0)]
     p_esq = ParagraphStyle("tesq", parent=p_sm_r, alignment=0)
     if retido:  # total de honorários, tributos retidos pelo cliente e o valor a pagar (líquido)
-        tot.append([Paragraph("<b>Total de honorários</b>", ParagraphStyle("thn", parent=p_esq, fontSize=10, textColor=DARK)),
+        tot.append([Paragraph(f"<b>{R['total_honorarios']}</b>", ParagraphStyle("thn", parent=p_esq, fontSize=10, textColor=DARK)),
                     Paragraph(_brl(fat.total), ParagraphStyle("thv", parent=p_sm_r, fontSize=10, textColor=DARK))])
         linha_trib = len(tot)
-        tot.append([Paragraph("<b>Descrição dos tributos</b>", ParagraphStyle("tdt", parent=p_esq, textColor=DARK)), ""])
-        for k, v in retido.items():
-            tot.append([Paragraph(f"<b>{ROTULO_RETENCAO[k]}</b>", p_esq), Paragraph(_brl(v), p_sm_r)])
+        if m.mostrar_tributos:
+            tot.append([Paragraph(f"<b>{R['desc_tributos']}</b>", ParagraphStyle("tdt", parent=p_esq, textColor=DARK)), ""])
+            for k, v in retido.items():
+                tot.append([Paragraph(f"<b>{ROTULO_RETENCAO[k]}</b>", p_esq), Paragraph(_brl(v), p_sm_r)])
+        else:
+            tot.append([Paragraph(f"<b>{R['tributos_retidos']}</b>", p_esq), Paragraph(_brl(sum(retido.values(), Decimal(0))), p_sm_r)])
         estilo_tot += [("LINEABOVE", (0, linha_trib), (-1, linha_trib), 1.0, DARK), ("TOPPADDING", (0, linha_trib), (-1, linha_trib), 6)]
-        tot.append([Paragraph("<b>VALOR A PAGAR</b>", ParagraphStyle("tap", parent=p_esq, fontSize=10, textColor=DARK)),
+        tot.append([Paragraph(f"<b>{R['valor_a_pagar']}</b>", ParagraphStyle("tap", parent=p_esq, fontSize=10, textColor=DARK)),
                     Paragraph(_brl(fat.total - sum(retido.values(), Decimal(0))),
-                              ParagraphStyle("tav", parent=p_total, fontSize=13, leading=16, textColor=DARK))])
+                              ParagraphStyle("tav", parent=p_total, fontSize=13, leading=16, textColor=COR))])
     else:
-        tot.append([Paragraph("<b>TOTAL A PAGAR</b>", ParagraphStyle("tap", parent=p_sm_r, textColor=DARK)),
-                    Paragraph(_brl(fat.total), ParagraphStyle("tav", parent=p_total, fontSize=13, leading=16, textColor=DARK))])
+        tot.append([Paragraph(f"<b>{R['total_a_pagar']}</b>", ParagraphStyle("tap", parent=p_sm_r, textColor=DARK)),
+                    Paragraph(_brl(fat.total), ParagraphStyle("tav", parent=p_total, fontSize=13, leading=16, textColor=COR))])
     tt = Table(tot, colWidths=[50 * mm, 34 * mm], hAlign="RIGHT")
     tt.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 1.0, DARK), *estilo_tot]))
     story += [tt, Spacer(1, 8 * mm)]
+    if m.texto_final:
+        story += [Paragraph(_texto_livre(m.texto_final, vars_), p_sm), Spacer(1, 6 * mm)]
 
     # ---- dados para pagamento + PIX
-    pag = [Paragraph("<b>Dados para pagamento</b>", p)]
-    if fat.forma_pagamento:  # a do contrato (ou a mudada só nesta fatura): faturamento/contrato_cobranca.py
-        from app.modules.faturamento.contrato_cobranca import FORMAS
+    if m.mostrar_pagamento:
+        pag = [Paragraph(f"<b>{R['dados_pagamento']}</b>", p)]
+        if fat.forma_pagamento:  # a do contrato (ou a mudada só nesta fatura): faturamento/contrato_cobranca.py
+            from app.modules.faturamento.contrato_cobranca import FORMAS
 
-        pag.append(Paragraph(f"Forma de pagamento: <b>{FORMAS.get(fat.forma_pagamento, fat.forma_pagamento)}</b>", p_sm))
-    if e.banco or e.conta:
-        pag.append(Paragraph(" &nbsp;•&nbsp; ".join(x for x in [
-            f"Banco: {e.banco}" if e.banco else "", f"Agência: {e.agencia}" if e.agencia else "",
-            f"Conta: {e.conta}" if e.conta else ""] if x), p_sm))
-    pag.append(Paragraph(f"Favorecido: {e.razao_social} &nbsp;•&nbsp; CNPJ {formatar_documento(e.cnpj)}", p_sm))
-    if e.chave_pix:
-        pag.append(Paragraph(f"Chave PIX: <b>{e.chave_pix}</b>", p_sm))
-    if cfg.fatura_instrucoes:
-        pag += [Spacer(1, 2 * mm), Paragraph(cfg.fatura_instrucoes.replace("\n", "<br/>"), p_sm)]
-    codigo_pix = pix_da_fatura(fat)
-    qr_cell = ""
-    if codigo_pix:
-        qr_cell = [QrFlowable(codigo_pix, 30 * mm), Paragraph("PIX copia e cola", ParagraphStyle("qrc", parent=p_sm, alignment=1))]
-        pag += [Spacer(1, 2 * mm), Paragraph(f"<font size=6>{codigo_pix}</font>", p_sm)]
-    caixa = Table([[pag, qr_cell]], colWidths=[LARG - 38 * mm, 38 * mm])
-    caixa.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, DARK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                               ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                               ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
-    story.append(caixa)
+            formas = FORMAS_EN if m.idioma == "en" else FORMAS
+            pag.append(Paragraph(f"{R['forma_pagamento']}: <b>{formas.get(fat.forma_pagamento, fat.forma_pagamento)}</b>", p_sm))
+        if m.instrucoes_pagamento:  # texto livre do modelo no lugar dos dados bancários automáticos
+            pag.append(Paragraph(_texto_livre(m.instrucoes_pagamento, vars_), p_sm))
+        else:
+            if e.banco or e.conta:
+                pag.append(Paragraph(" &nbsp;•&nbsp; ".join(x for x in [
+                    f"{R['banco']}: {e.banco}" if e.banco else "", f"{R['agencia']}: {e.agencia}" if e.agencia else "",
+                    f"{R['conta']}: {e.conta}" if e.conta else ""] if x), p_sm))
+            pag.append(Paragraph(f"{R['favorecido']}: {e.razao_social} &nbsp;•&nbsp; CNPJ {formatar_documento(e.cnpj)}", p_sm))
+            if e.chave_pix:
+                pag.append(Paragraph(f"{R['chave_pix']}: <b>{e.chave_pix}</b>", p_sm))
+            if cfg.fatura_instrucoes:
+                pag += [Spacer(1, 2 * mm), Paragraph(cfg.fatura_instrucoes.replace("\n", "<br/>"), p_sm)]
+        codigo_pix = pix_da_fatura(fat) if m.mostrar_pix else None
+        qr_cell = ""
+        if codigo_pix:
+            qr_cell = [QrFlowable(codigo_pix, 30 * mm), Paragraph(R["pix_copia"], ParagraphStyle("qrc", parent=p_sm, alignment=1))]
+            pag += [Spacer(1, 2 * mm), Paragraph(f"<font size=6>{codigo_pix}</font>", p_sm)]
+        caixa = Table([[pag, qr_cell]], colWidths=[LARG - 38 * mm, 38 * mm])
+        caixa.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, DARK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                                   ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
+        story.append(caixa)
+
+    # ---- instruções do modelo (um bloco cada)
+    if m.mostrar_instrucoes:
+        for ins in m.instrucoes or []:
+            if (ins.get("titulo") or "").strip() or (ins.get("texto") or "").strip():
+                story.append(Spacer(1, 4 * mm))
+                if (ins.get("titulo") or "").strip():
+                    story.append(Paragraph(f"<b>{_texto_livre(ins['titulo'], vars_)}</b>", p))
+                if (ins.get("texto") or "").strip():
+                    story.append(Paragraph(_texto_livre(ins["texto"], vars_), p_sm))
 
     marca = ident.nome_exibicao if ident and ident.nome_exibicao else e.razao_social
+    rodape = [x for x in modelos_nota.preencher(m.rodape, {**vars_, "marca": marca}).splitlines()][:6] if m.rodape else []
+    rodape = rodape or [f"{marca} • MayaJus"]
+    extra_rod = (len(rodape) - 1) * 3 * mm  # rodapé de várias linhas sobe a linha e a margem de baixo
 
     from reportlab.pdfgen import canvas as rl_canvas
 
@@ -575,17 +650,139 @@ def gerar_pdf(fat: Fatura, ident: Identidade | None, cfg: ConfigNfse) -> bytes:
                 self.__dict__.update(estado)
                 self.setStrokeColor(CINZA)
                 self.setLineWidth(0.5)
-                self.line(18 * mm, 14 * mm, A4[0] - 18 * mm, 14 * mm)
+                self.line(18 * mm, 14 * mm + extra_rod, A4[0] - 18 * mm, 14 * mm + extra_rod)
                 self.setFont("Helvetica", 7)
                 self.setFillColor(CINZA)
-                self.drawString(18 * mm, 10 * mm, f"{marca} • MayaJus")
-                self.drawRightString(A4[0] - 18 * mm, 10 * mm, f"Página {self._pageNumber} de {total}")
+                for k, texto in enumerate(rodape):
+                    self.drawString(18 * mm, 10 * mm + extra_rod - k * 3 * mm, texto)
+                self.drawRightString(A4[0] - 18 * mm, 10 * mm, R["pagina"].format(n=self._pageNumber, t=total))
                 super().showPage()
             super().save()
 
     buf = BytesIO()
-    SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=20 * mm,
-                      title=f"{'Nota de Despesas' if despesas else 'Nota de Honorários'} {fat.codigo}").build(
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
+                      bottomMargin=20 * mm + extra_rod, title=f"{titulo_txt} {fat.codigo}").build(
         story, canvasmaker=ComTotalDePaginas)
     return buf.getvalue()
 
+
+def _tabela_de_itens(fat: Fatura, m, R: dict, linhas_itens: list, extra: dict, LARG, d, estilos, DARK):  # noqa: N803
+    """Tabela dos itens pelas colunas do modelo; com agrupamento, cabeçalho e subtotal (horas e/ou valor) por
+    contrato, caso e profissional, e os itens de cada grupo por data. Sem agrupamento, a lista corrida de sempre."""
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, Table, TableStyle
+    from sqlalchemy.orm import object_session
+
+    p_sm, p_sm_r, p_th, p_th_r = estilos
+    colunas = [("data", R["data"], 22 * mm, False, m.col_data), ("integrante", R["integrante"], 34 * mm, False, m.col_integrante),
+               ("categoria", R["categoria"], 42 * mm, False, m.col_categoria),
+               ("hora", R["hora_prof"], 24 * mm, True, m.col_valor_hora), ("horas", R["horas"], 18 * mm, False, m.col_horas),
+               ("valor", R["valor"], LARG - 140 * mm, True, m.col_valor)]
+    vis = [c for c in colunas if c[4]]
+    larguras = [c[2] for c in vis]
+    sobra = sum(c[2] for c in colunas if not c[4])
+    if vis and sobra:  # o espaço das colunas escondidas vai para a 1ª coluna de texto
+        alvo = next((i for i, c in enumerate(vis) if c[0] in ("integrante", "categoria")), 0)
+        larguras[alvo] += sobra
+    if not vis:  # só a descrição
+        larguras = [LARG]
+    n_col = len(larguras)
+    itens = [[Paragraph(c[1], p_th_r if c[3] else p_th) for c in vis] or [Paragraph(R["descricao"], p_th)]]
+    estilo = [("LINEABOVE", (0, 0), (-1, 0), 1.0, DARK), ("LINEBELOW", (0, 0), (-1, 0), 1.0, DARK),
+              ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 3),
+              ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+              ("RIGHTPADDING", (0, 0), (-1, -1), 0)]
+    i_horas = next((i for i, c in enumerate(vis) if c[0] == "horas"), None)
+    if i_horas is not None:
+        estilo.append(("LEFTPADDING", (i_horas, 0), (i_horas, -1), 12))
+    vazio = [""] * (n_col - 1)
+
+    def linha_item(it):
+        x = extra["itens"].get(it.id, {})
+        valores = {
+            "data": d(it.data or it.competencia) if (it.data or it.competencia) else "",
+            "integrante": x.get("profissional") or it.profissional or "", "categoria": x.get("categoria") or "",
+            "hora": _brl(it.valor_unitario) if it.valor_unitario and it.tipo == "hora" else "",
+            "horas": _hhmm(x.get("minutos")) if x.get("minutos") else "", "valor": _brl(it.valor)}
+        if vis:
+            itens.append([Paragraph(valores[c[0]], p_sm_r if c[3] else p_sm) for c in vis])
+        texto = (x.get("descricao") or it.descricao or "").replace("\n", "<br/>")
+        if m.col_descricao or not vis:
+            if vis:
+                itens.append([Paragraph(texto, p_sm), *vazio])
+            else:
+                itens.append([Paragraph(texto, p_sm)])
+        n = len(itens) - 1
+        estilo.extend([("SPAN", (0, n), (-1, n)), ("LINEBELOW", (0, n), (-1, n), 0.5, colors.HexColor("#BBBBBB")),
+                       ("BOTTOMPADDING", (0, n), (-1, n), 6)] if (m.col_descricao or not vis) else
+                      [("LINEBELOW", (0, n), (-1, n), 0.5, colors.HexColor("#BBBBBB"))])
+
+    # níveis de agrupamento (chave de ordem, rótulo) por item
+    db = object_session(fat)
+    niveis = []
+    if m.agrupamento in ("contrato_caso", "contrato_caso_profissional"):
+        from app.modules.faturamento.models import Contrato
+        from app.modules.faturamento.service import usa_contrato
+
+        if db is None or usa_contrato(db, fat.tenant_id):
+            cache: dict = {}
+
+            def contrato_de(it):
+                cid = it.caso.contrato_id if it.caso else fat.contrato_id
+                if cid not in cache:
+                    c = db.get(Contrato, cid) if (db is not None and cid) else None
+                    cache[cid] = ((c.numero, c.id), f"{R['contrato']} #{c.numero} — {c.nome}") if c else ((0, 0), R["sem_contrato"])
+                return cache[cid]
+
+            niveis.append(contrato_de)
+        niveis.append(lambda it: ((it.caso.numero, it.caso.id), f"{R['caso']} #{it.caso.numero} — {it.caso.titulo}")
+                      if it.caso else ((0, 0), R["sem_caso"]))
+        if m.agrupamento == "contrato_caso_profissional" and fat.tipo != TipoFatura.despesas:
+            def prof(it):
+                nome = extra["itens"].get(it.id, {}).get("profissional") or it.profissional
+                return ((0, nome.lower()), nome) if nome else ((1, ""), R["sem_profissional"])
+
+            niveis.append(prof)
+
+    def subtotal(lista, rot):
+        partes = []
+        minutos = sum(extra["itens"].get(i.id, {}).get("minutos") or 0 for i in lista)
+        if m.col_horas and minutos:
+            partes.append(_hhmm(minutos))
+        if m.col_valor:
+            partes.append(_brl(sum((i.valor for i in lista), Decimal(0))))
+        if not partes:
+            return
+        itens.append([Paragraph(f"<b>{R['subtotal_de']} {rot}: {' &nbsp;•&nbsp; '.join(partes)}</b>", p_sm_r), *vazio])
+        n = len(itens) - 1
+        estilo.extend([("SPAN", (0, n), (-1, n)), ("BOTTOMPADDING", (0, n), (-1, n), 6)])
+
+    def emitir(lista, nivel):
+        if nivel == len(niveis):
+            ordem = sorted(lista, key=lambda i: (i.data or i.competencia or date.min, i.id or 0)) if niveis else lista
+            for it in ordem:
+                linha_item(it)
+            return
+        grupos: dict = {}
+        for it in lista:
+            chave, rot = niveis[nivel](it)
+            grupos.setdefault((chave, rot), []).append(it)
+        for (_, rot), grupo in sorted(grupos.items(), key=lambda g: g[0][0]):
+            recuo = nivel * 4 * mm
+            itens.append([Paragraph(f"<b>{rot}</b>", _estilo_recuo(p_th, recuo)), *vazio])
+            n = len(itens) - 1
+            estilo.extend([("SPAN", (0, n), (-1, n)), ("TOPPADDING", (0, n), (-1, n), 6)])
+            emitir(grupo, nivel + 1)
+            subtotal(grupo, rot)
+
+    emitir(linhas_itens, 0)
+    t = Table(itens, colWidths=larguras, repeatRows=1)
+    t.setStyle(TableStyle(estilo))
+    return t
+
+
+def _estilo_recuo(base, recuo):
+    from reportlab.lib.styles import ParagraphStyle
+
+    return ParagraphStyle(f"grp{int(recuo)}", parent=base, leftIndent=recuo)
