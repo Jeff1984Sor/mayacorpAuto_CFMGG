@@ -17,7 +17,7 @@ from app.controle import routes_cobranca as cobranca_routes
 from app.controle import routes_ia as ia_admin_routes
 from app.core import cnpj, tenancy
 from app.core.config import BASE_DIR, settings
-from app.core.escritorio_http import EscritorioMiddleware
+from app.core.escritorio_http import EscritorioMiddleware, RecursoMiddleware
 from app.core.routes import auditoria, auth, config, hub, ia, public
 from app.core.tenancy import EscritorioNaoIdentificado
 from app.modules.assistente import routes as assistente_routes
@@ -118,6 +118,8 @@ app = FastAPI(
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
 )
+# a ordem importa: o último adicionado roda primeiro. O RecursoMiddleware precisa do escritório já definido.
+app.add_middleware(RecursoMiddleware)  # recurso fora do plano do escritório → 403 "recurso_fora_do_plano"
 app.add_middleware(EscritorioMiddleware)  # um banco por escritório (sem CONTROLE_DATABASE_URL, não faz nada)
 app.add_middleware(
     CORSMiddleware,

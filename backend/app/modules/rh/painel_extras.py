@@ -1,6 +1,7 @@
 """Painel de RH: indicadores dos outros módulos (férias, ponto, desempenho, recrutamento, treinamentos, equipamentos).
 
-`GET /rh/painel/extras` devolve cartões prontos (grupo, link e números), só dos módulos que a pessoa pode ver. Cada
+`GET /rh/painel/extras` devolve cartões prontos (grupo, link e números), só dos módulos que a pessoa pode ver e que
+estão no plano do escritório. Cada
 módulo calcula os seus em `<pacote>/painel.py: indicadores`; um módulo com erro não derruba o painel.
 """
 
@@ -11,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from app.core import tenancy
 from app.core.deps import Ctx
 
 log = logging.getLogger("rh.painel")
@@ -105,11 +107,17 @@ def _fontes() -> list[tuple[str, Callable, list[tuple[str, Callable]]]]:
     ]
 
 
+# recurso do plano de cada cartão (o módulo fora do plano do escritório não aparece no painel)
+_RECURSO = {"rh_ausencias.ver": "rh_ferias", "rh_beneficios.ver": "rh_ferias", "rh_onboarding.ver": "rh_ferias",
+            "rh_ponto.ver": "rh_ponto", "rh_desempenho.ver": "rh_talentos", "rh_recrutamento.ver": "rh_talentos",
+            "rh_treinamentos.ver": "rh_talentos", "equipamentos.ver": "equipamentos"}
+
+
 @router.get("/extras")
 def painel_extras(ctx: Ctx) -> list[dict]:
     cartoes: list[dict] = []
     for nome, calcular, partes in _fontes():
-        visiveis = [(p, f) for p, f in partes if ctx.usuario.pode(p)]
+        visiveis = [(p, f) for p, f in partes if ctx.usuario.pode(p) and tenancy.tem_recurso(_RECURSO[p])]
         if not visiveis:
             continue
         try:

@@ -185,3 +185,84 @@ def preparar() -> dict:
         modo = sem_contratos(db, tenant_id)
         db.commit()
         return {"sem_contratos": modo, "regras": migrar_recorrencias(ctl, db, tenant_id)}
+
+
+# ---------------------------------------------------------------- mensalidade cobrada pelo Faturamento
+def _periodo(frequencia, intervalo: int) -> str:
+    """"/mês", "/trimestre", "a cada 4 meses"…, para mostrar junto do valor da regra."""
+    from app.modules.faturamento.models import Frequencia
+
+    n = max(intervalo or 1, 1)
+    if frequencia == Frequencia.mensal:
+        nomes = {1: "/mês", 2: "/bimestre", 3: "/trimestre", 6: "/semestre", 12: "/ano"}
+        return nomes.get(n, f" a cada {n} meses")
+    if frequencia == Frequencia.anual:
+        return "/ano" if n == 1 else f" a cada {n} anos"
+    if frequencia == Frequencia.semanal:
+        return "/semana" if n == 1 else f" a cada {n} semanas"
+    return "/dia" if n == 1 else f" a cada {n} dias"
+
+
+def _moeda(v) -> str:
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def valor_pelo_faturamento(db, tenant_id: int, tomador_ids: list[int | None], hoje: date | None = None) -> dict:
+    """O preço de quem tem a mensalidade cobrada pelo Faturamento: a soma das regras RECORRENTES ativas (e que ainda
+    não terminaram) do contrato único do cliente no banco do admin, por periodicidade. `db` = sessão do banco do
+    admin. Devolve {tomador_id: {"texto", "valor", "periodo", "regras"}}; sem regra: valor None e o texto avisa."""
+    from app.modules.faturamento import service as fat
+    from app.modules.faturamento.models import RegraCobranca, Termino, TipoRegra
+
+    hoje = hoje or date.today()
+    saida = {}
+    for tid in dict.fromkeys(t for t in tomador_ids if t):
+        k = fat.contrato_do_cliente(db, tenant_id, tid)
+        por_periodo: dict[str, object] = {}
+        n = 0
+        if k is not None:
+            for r in db.scalars(select(RegraCobranca).where(RegraCobranca.contrato_id == k.id, RegraCobranca.ativo,
+                                                            RegraCobranca.tipo == TipoRegra.recorrente)
+                                .order_by(RegraCobranca.id)):
+                if r.valor is None or not r.frequencia:
+                    continue
+                if r.termino == Termino.data and r.data_fim and r.data_fim < hoje:
+                    continue
+                if r.termino == Termino.ocorrencias and r.ocorrencias:
+                    parcelas = fat.ocorrencias(r, date(hoje.year + 50, 12, 31))
+                    if parcelas and parcelas[-1][1] < hoje:  # a última parcela já passou: a regra acabou
+                        continue
+                p = _periodo(r.frequencia, r.intervalo)
+                por_periodo[p] = por_periodo.get(p, 0) + r.valor
+                n += 1
+        if not por_periodo:
+            saida[tid] = dict(SEM_REGRA)
+            continue
+        partes = [f"{_moeda(v)}{p}" for p, v in por_periodo.items()]
+        unico = len(por_periodo) == 1
+        saida[tid] = {"texto": " + ".join(partes) + " · cobrado pelo Faturamento",
+                      "valor": next(iter(por_periodo.values())) if unico else None,
+                      "periodo": next(iter(por_periodo)).strip() if unico else None, "regras": n}
+    return saida
+
+
+SEM_REGRA = {"texto": "Cobrado pelo Faturamento (sem regra recorrente)", "valor": None, "periodo": None, "regras": 0}
+
+
+def valor_pelo_faturamento_de(tomador_id: int | None) -> dict:
+    """O mesmo, fora do admin (ex.: "Meu plano" no ambiente do escritório): abre o banco do admin só para ler."""
+    from app.controle import service
+    from app.core import tenancy
+    from app.core.db import SessionLocal
+    from app.core.models import Tenant
+
+    esc = service.escritorio_mayacorp()
+    if esc is None or not tomador_id:
+        return dict(SEM_REGRA)
+    try:
+        with tenancy.usando(esc), SessionLocal() as db:
+            tenant_id = db.scalar(select(Tenant.id).order_by(Tenant.id))
+            return valor_pelo_faturamento(db, tenant_id, [tomador_id]).get(tomador_id, dict(SEM_REGRA))
+    except Exception:  # a tela do escritório nunca cai por causa disso
+        log.exception("Valor pelo Faturamento do tomador %s no admin falhou", tomador_id)
+        return dict(SEM_REGRA)

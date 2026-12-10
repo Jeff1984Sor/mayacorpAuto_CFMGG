@@ -150,3 +150,24 @@ def robos() -> list[str] | None:
     from app.controle import service
 
     return service.robos_do(esc.slug)
+
+
+def recursos_de(esc: Escritorio | None) -> list[str] | None:
+    """Recursos do plano liberados para o escritório (app/controle/planos.py). None = tudo: um banco só (sem
+    controle), o admin da MayaCorp ou pedido ainda sem escritório (a própria rota recusa sem escritório)."""
+    if not multi() or esc is None or esc.mayacorp:
+        return None
+    from app.controle import service
+
+    return service.recursos_do(esc.slug)
+
+
+def recursos() -> list[str] | None:
+    """Recursos do escritório atual (None = todos)."""
+    return recursos_de(atual())
+
+
+def tem_recurso(chave: str) -> bool:
+    """O escritório atual tem o recurso do plano? (worker e rotinas usam para pular módulo não contratado)"""
+    lista = recursos()
+    return lista is None or chave in lista

@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { useCep } from "@/hooks/use-cep";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useRecurso } from "@/lib/recursos";
 import type { CargoOut } from "@/lib/faturamento";
 import type { UsuarioMe, UsuarioOut } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -256,6 +257,7 @@ export function FuncionarioDialog({
 }) {
   const qc = useQueryClient();
   const { usuario: eu, pode } = useAuth();
+  const temComissoes = useRecurso("comissoes"); // Comissões no plano do escritório
   const cepApi = useCep();
   // a lista de perfis exige "cfg_perfis.ver"; sem ela o perfil só é exibido
   const verPerfis = pode("cfg_perfis.ver");
@@ -469,7 +471,7 @@ export function FuncionarioDialog({
               )}
             </Secao>
 
-            {pode("cfg_profissionais.ver") && (
+            {temComissoes && pode("cfg_profissionais.ver") && (
               <Secao id="func-sec-comissao" icone={BadgePercent} titulo="Comissão" descricao="Percentual sobre o que o cliente pagou em honorários: geral ou por alcance (cliente, caso…).">
                 {usuario ? (
                   <RegrasComissao usuarioId={usuario.id} somenteLeitura={somenteLeitura} />

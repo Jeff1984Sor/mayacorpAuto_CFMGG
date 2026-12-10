@@ -43,6 +43,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, baixar } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useRecurso } from "@/lib/recursos";
 import { type ExtratoOut, type LancamentoOut, ROTULO_TIPO_CONTA } from "@/lib/financeiro";
 import { data, moeda, toNum } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -79,7 +80,8 @@ export default function ExtratoPage() {
   const { pode } = useAuth();
   const podeEditar = pode("contas_bancarias.editar");
   const podeExcluir = pode("contas_bancarias.excluir");
-  const podeConciliar = pode("conciliacao.conciliar");
+  const temConciliacao = useRecurso("conciliacao"); // Conciliação bancária no plano do escritório
+  const podeConciliar = temConciliacao && pode("conciliacao.conciliar");
   const [conciliar, setConciliar] = useState(false);
   const [periodo, setPeriodo] = useState(mesAtual);
   const [lanc, setLanc] = useState<{ l: LancamentoOut | null } | null>(null);
@@ -222,7 +224,7 @@ export default function ExtratoPage() {
                     <Upload /> Importar planilha
                   </DropdownMenuItem>
                 )}
-                {pode("conciliacao.ver") && (
+                {temConciliacao && pode("conciliacao.ver") && (
                   <DropdownMenuItem render={<Link href="/financeiro/conciliacao" />}>
                     <GitCompareArrows /> Conciliações desta e de outras contas
                   </DropdownMenuItem>

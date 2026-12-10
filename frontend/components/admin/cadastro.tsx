@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { DICA_EMAIL_FINANCEIRO } from "@/components/admin/cliente-dialog";
+import { InterruptorMensalidade, PrecoFaturamento } from "@/components/admin/mensalidade-faturamento";
 import { CadastroAbas, type CorpoCadastro, useCadastroCliente } from "@/components/clientes/cadastro-form";
 import { PreencherIA } from "@/components/ia/preencher-ia";
 import { Field } from "@/components/mayacorp/form";
@@ -168,7 +169,17 @@ export function AbaDados({ cli, onEditarComercial }: { cli: ClienteSaaS; onEdita
               <>
                 <Info
                   rotulo="Plano"
-                  valor={cli.plano ? `${cli.plano.nome} (${cli.ciclo}) · ${moeda(cli.valor_com_desconto ?? cli.valor)}` : "Sem plano definido"}
+                  valor={
+                    !cli.plano ? (
+                      "Sem plano definido"
+                    ) : cli.mensalidade_pelo_faturamento ? (
+                      <>
+                        {cli.plano.nome} · <PrecoFaturamento cli={cli} />
+                      </>
+                    ) : (
+                      `${cli.plano.nome} (${cli.ciclo}) · ${moeda(cli.valor_com_desconto ?? cli.valor)}`
+                    )
+                  }
                 />
                 <Info rotulo="Início do contrato" valor={cli.inicio_contrato ? data(cli.inicio_contrato) : null} />
                 {cli.teste_ate && <Info rotulo="Teste grátis até" valor={data(cli.teste_ate)} />}
@@ -176,6 +187,11 @@ export function AbaDados({ cli, onEditarComercial }: { cli: ClienteSaaS; onEdita
               </>
             )}
             <Info rotulo="Cliente desde" valor={data(cli.criado_em)} />
+            {!externo && (
+              <div className="sm:col-span-2 xl:col-span-1">
+                <InterruptorMensalidade cli={cli} />
+              </div>
+            )}
             <div className="sm:col-span-2 xl:col-span-1">
               <Info rotulo="Observação interna" valor={cli.observacao} />
             </div>

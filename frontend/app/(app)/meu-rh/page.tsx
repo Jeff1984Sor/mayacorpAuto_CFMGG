@@ -16,12 +16,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import { data } from "@/lib/format";
+import { useRecursos } from "@/lib/recursos";
 import { type Colaborador, ROTULO_CONTRATO } from "@/lib/rh";
 
 /** Portal do colaborador: os próprios dados (leitura), emergência (editável), recibos, documentos e as seções dos outros módulos. */
 export default function MeuRHPage() {
   const qc = useQueryClient();
   const [aba, setAba] = useState("dados");
+  const tem = useRecursos();
+  const extras = MEU_RH_EXTRAS.filter((e) => tem(e.recurso)); // só as seções dos módulos do plano
   const q = useQuery({
     queryKey: ["rh", "eu"],
     queryFn: () => api.get<Colaborador>("/rh/eu"),
@@ -67,7 +70,7 @@ export default function MeuRHPage() {
             <TabsList className="h-auto flex-wrap justify-start">
               <TabsTrigger value="dados">Meus dados</TabsTrigger>
               <TabsTrigger value="recibos">Recibos e documentos</TabsTrigger>
-              {MEU_RH_EXTRAS.map((e) => (
+              {extras.map((e) => (
                 <TabsTrigger key={e.id} value={e.id}>
                   {e.titulo}
                 </TabsTrigger>
@@ -158,7 +161,7 @@ export default function MeuRHPage() {
               </>
             )}
           </TabsContent>
-          {MEU_RH_EXTRAS.map(({ id, titulo, Componente }) => (
+          {extras.map(({ id, titulo, Componente }) => (
             <TabsContent key={id} value={id} className="pt-4">
               {aba === id && (
                 <section aria-label={titulo}>

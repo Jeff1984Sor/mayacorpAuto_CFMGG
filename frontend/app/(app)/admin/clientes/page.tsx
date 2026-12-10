@@ -132,7 +132,25 @@ export default function ClientesMayaJusPage() {
                       )}
                     </td>
                     <td className="px-3 py-3 text-right font-mono tabular-nums">
-                      {c.valor ? moeda(c.valor_com_desconto ?? c.valor) : "—"}
+                      {c.mensalidade_pelo_faturamento ? (
+                        c.cobranca_faturamento?.valor ? (
+                          <>
+                            {moeda(c.cobranca_faturamento.valor)}
+                            {c.cobranca_faturamento.periodo !== "/mês" && c.cobranca_faturamento.periodo}
+                          </>
+                        ) : c.cobranca_faturamento?.regras ? (
+                          <span className="font-sans text-xs">{c.cobranca_faturamento.texto}</span>
+                        ) : (
+                          <span className="font-sans text-xs text-warning-ink">Sem regra recorrente</span>
+                        )
+                      ) : c.valor ? (
+                        moeda(c.valor_com_desconto ?? c.valor)
+                      ) : (
+                        "—"
+                      )}
+                      {c.mensalidade_pelo_faturamento && (
+                        <p className="font-sans text-[11px] text-muted-foreground">pelo Faturamento</p>
+                      )}
                       {toNum(c.desconto_percentual) > 0 && (
                         <p className="text-[11px] text-success-ink">−{toNum(c.desconto_percentual)}% indicação</p>
                       )}

@@ -144,6 +144,9 @@ async function rawFetch(path: string, opts: RequestOpts = {}, retry = true): Pro
     } catch {
       /* corpo vazio */
     }
+    if (res.status === 403 && typeof window !== "undefined" && (b as { codigo?: string } | null)?.codigo === "recurso_fora_do_plano")
+      // recurso fora do plano do escritório (lib/recursos.ts): o shell troca a página pelo aviso e recarrega o menu
+      window.dispatchEvent(new CustomEvent("maya:fora-do-plano", { detail: (b as { recurso?: string }).recurso ?? "" }));
     throw new ApiError(res.status, mensagemDeErro(res.status, b), b);
   }
   return res;

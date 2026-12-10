@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.controle import cobranca, nota_fiscal, planos
+from app.controle import cobranca, nota_fiscal, planos, service
 from app.controle.mercadopago import ErroMercadoPago, MercadoPago, assinatura_valida
 from app.controle.models import Cliente, Cobranca, Plano, SessaoControle
 from app.controle.routes_admin import Painel, _cliente, _d, _escritorio, _plano_out, mrr_dos_planos
@@ -349,6 +349,9 @@ def forma_pagamento(cid: int, dados: FormaIn, ctx: Painel):
         if dados.forma_pagamento == "cartao" and c.tipo != "escritorio":
             raise HTTPException(400, "O cartão recorrente é da mensalidade do plano. Cliente sem acesso ao sistema "
                                      "paga pelo link de cada cobrança (Pix, cartão ou boleto).")
+        if dados.forma_pagamento == "cartao" and c.mensalidade_pelo_faturamento:
+            raise HTTPException(400, "A mensalidade deste cliente é cobrada pelo Faturamento: não há cartão recorrente "
+                                     "do plano. Desligue a opção na aba Dados para voltar ao cartão.")
         c.forma_pagamento = dados.forma_pagamento
         db.commit()
         ctx.auditar("admin.cliente.pagamento", "controle_cliente", c.id, descricao=dados.forma_pagamento)
@@ -441,16 +444,31 @@ def meu_plano(ctx: Ctx):
         pagas = db.scalars(select(Cobranca).where(Cobranca.cliente_id == c.id, Cobranca.status == "paga")
                            .order_by(Cobranca.pago_em.desc()).limit(12))
         u = cobranca.uso(c, hoje.year, hoje.month)
+        negociado = cobranca.pelo_faturamento(c)
         return {
             "nome": c.nome, "status": c.status, "teste_ate": c.teste_ate, "ciclo": c.ciclo,
             "plano": _plano_out(c.plano), "valor": _d(cobranca.valor_do_plano(db, c)),
             "forma_pagamento": c.forma_pagamento, "assinatura_status": c.mp_assinatura_status,
-            "pode_alterar": ctx.usuario.administrador,
+            # preço negociado: o plano só define recursos e limites; nada de preço de tabela, troca de plano ou cartão
+            "mensalidade_pelo_faturamento": negociado,
+            "cobranca_faturamento": _preco_negociado(c) if negociado else None,
+            "pode_alterar": ctx.usuario.administrador and not negociado,
             "uso": {**u, "valor_excedente": _d(u["valor_excedente"])},
-            "planos": [_plano_out(p) for p in disponiveis],
+            "planos": [] if negociado else [_plano_out(p) for p in disponiveis],
             "recursos": [{"chave": k, "rotulo": v} for k, v in planos.RECURSOS.items()],
+            "recursos_liberados": planos.efetivos(c),  # o que vale de fato (plano + exceções da ficha); None = tudo
             "em_aberto": [_cob_out(k) for k in abertas], "pagas": [_cob_out(k) for k in pagas],
         }
+
+
+def _preco_negociado(c: Cliente) -> dict:
+    """O valor das regras recorrentes do escritório no Faturamento da MayaCorp, com o texto para o cliente."""
+    from app.controle import faturamento_admin
+
+    v = faturamento_admin.valor_pelo_faturamento_de(c.tomador_id)
+    texto = (v["texto"].replace("cobrado pelo Faturamento", "cobrado por fatura da MayaCorp") if v["regras"]
+             else "Valor combinado com a MayaCorp, cobrado por fatura")
+    return {**v, "texto": texto, "valor": _d(v["valor"])}
 
 
 def _so_admin(ctx) -> None:
@@ -464,6 +482,9 @@ def trocar_plano(dados: TrocaPlanoIn, ctx: Ctx):
     _so_admin(ctx)
     with SessaoControle() as db:
         c = _meu_cliente(db)
+        if cobranca.pelo_faturamento(c):
+            raise HTTPException(400, "O plano deste escritório foi combinado com a MayaCorp. Para mudar, fale com a "
+                                     "MayaCorp.")
         p = db.get(Plano, dados.plano_id)
         if not p or not p.ativo:
             raise HTTPException(400, "Plano não disponível.")
@@ -483,6 +504,7 @@ def trocar_plano(dados: TrocaPlanoIn, ctx: Ctx):
             db.rollback()
             _erro(e)
         db.commit()
+        service.limpar_cache()  # os recursos do plano novo valem no próximo clique
         ctx.auditar("meu_plano.trocar", "controle_cliente", c.id, descricao=f"{antes} → {p.nome} ({dados.ciclo})")
         ctx.db.commit()
     return meu_plano(ctx)

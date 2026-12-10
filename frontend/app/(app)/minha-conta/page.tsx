@@ -15,6 +15,7 @@ import { UserAvatar } from "@/components/mayacorp/user-avatar";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useRecurso } from "@/lib/recursos";
 import type { UsuarioMe } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -67,6 +68,7 @@ function TrocarSenha() {
 
 export default function MinhaContaPage() {
   const { usuario } = useAuth();
+  const temClaude = useRecurso("claude"); // Conector do Claude no plano do escritório
   const qc = useQueryClient();
   const atualizar = (u: UsuarioMe) => {
     qc.setQueryData(["me"], u);
@@ -140,7 +142,7 @@ export default function MinhaContaPage() {
 
         <MeusDadosCard />
         <TrocarSenha />
-        <ClaudeConector />
+        {temClaude && <ClaudeConector />}
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import type { ClienteSaaS, DarAcessoIn } from "@/lib/admin";
 import { api } from "@/lib/api";
@@ -42,6 +43,7 @@ function DarAcessoDialog({
     dias_teste: volta ? null : 15,
     dominios: [],
     dominio: "",
+    mensalidade_pelo_faturamento: false,
   });
   const [f, setF] = useState(vazio);
   /* eslint-disable react-hooks/set-state-in-effect -- carrega o formulário ao abrir */
@@ -109,9 +111,11 @@ function DarAcessoDialog({
           label="Plano"
           htmlFor="ac-plano"
           dica={
-            plano
-              ? `${moeda(f.ciclo === "anual" ? plano.preco_anual : plano.preco_mensal)} por ${f.ciclo === "anual" ? "ano" : "mês"}`
-              : "Sem plano, a mensalidade não é gerada."
+            plano && f.mensalidade_pelo_faturamento
+              ? "Cobrado pelo Faturamento: o preço do plano não vale."
+              : plano
+                ? `${moeda(f.ciclo === "anual" ? plano.preco_anual : plano.preco_mensal)} por ${f.ciclo === "anual" ? "ano" : "mês"}`
+                : "Sem plano, a mensalidade não é gerada."
           }
         >
           <NativeSelect
@@ -175,6 +179,19 @@ function DarAcessoDialog({
             }
           />
         </Field>
+        <label className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm sm:col-span-2">
+          <Checkbox
+            className="mt-0.5"
+            checked={!!f.mensalidade_pelo_faturamento}
+            onCheckedChange={(v) => setF({ ...f, mensalidade_pelo_faturamento: !!v })}
+          />
+          <span>
+            Mensalidade cobrada pelo Faturamento (não gerar a mensalidade do plano)
+            <span className="block text-xs text-muted-foreground">
+              Para preço negociado: o cliente segue pagando pela regra recorrente da aba Cobranças.
+            </span>
+          </span>
+        </label>
         {!volta && (
           <>
             <p className="text-[13px] font-medium text-foreground/80 sm:col-span-2">

@@ -62,10 +62,19 @@ class Cliente(BaseControle):
     indicado_por_id: Mapped[int | None] = mapped_column(ForeignKey("cliente.id", ondelete="SET NULL"))  # quem indicou
     # robôs liberados para o escritório (chaves de planos.ROBOS); os módulos de gestão valem para todos
     robos: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    # recursos do plano (planos.RECURSOS) que valem para o escritório: plano ∪ extras − retirados (os da base sempre);
+    # recursos_todos ignora o plano (ligado pela migration para quem já existia; desligado para cliente novo)
+    recursos_todos: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    recursos_extras: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    recursos_retirados: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     # cobrança: "link" = link do Mercado Pago todo mês por e-mail · "cartao" = assinatura recorrente no cartão
     forma_pagamento: Mapped[str] = mapped_column(String(10), default="link", server_default="link")
     mp_assinatura_id: Mapped[str | None] = mapped_column(String(64))  # preapproval do Mercado Pago
     mp_assinatura_status: Mapped[str | None] = mapped_column(String(20))  # pending | authorized | paused | cancelled
+    # preço negociado fora da tabela: a mensalidade do plano NUNCA é gerada (nem a 1ª, nem no dia 1, nem excedentes,
+    # nem cartão recorrente); o cliente paga pelas regras de cobrança do Faturamento do admin (no tomador_id dele) e
+    # as telas mostram o valor dessas regras, nunca o preço do plano. O plano continua valendo para recursos e limites.
+    mensalidade_pelo_faturamento: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     plano: Mapped["Plano | None"] = relationship()
     indicado_por: Mapped["Cliente | None"] = relationship(remote_side="Cliente.id")

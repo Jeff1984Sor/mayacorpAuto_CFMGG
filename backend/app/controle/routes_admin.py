@@ -79,6 +79,18 @@ class FichaIn(BaseModel):
     robos: list[str] | None = None  # ausente = não mexe nos robôs liberados
 
 
+class MensalidadeFaturamentoIn(BaseModel):
+    ligado: bool
+    # com cartão recorrente ativo no Mercado Pago, ligar exige a confirmação: a assinatura do plano é cancelada lá
+    cancelar_cartao: bool = False
+
+
+class RecursosIn(BaseModel):
+    todos: bool = False  # "Liberar todos os recursos (ignorar o plano)"
+    extras: list[str] = []  # liberados só para este cliente, além do plano
+    retirados: list[str] = []  # tirados só deste cliente, mesmo estando no plano
+
+
 class PoliticaIn(BaseModel):
     desconto_por_indicacao: Decimal = Field(gt=0, le=10)
     desconto_maximo: Decimal = Field(gt=0, le=10)  # nunca acima de 10% da mensalidade
@@ -91,6 +103,8 @@ class ClienteNovoIn(FichaIn):
     admin_email: EmailStr  # recebe o link de boas-vindas e cria o usuário master
     dias_teste: int | None = Field(default=None, ge=1, le=90)
     dominios: list[str] = []
+    # preço negociado: a mensalidade do plano nunca é gerada (nem a 1ª); cobra a regra recorrente do Faturamento
+    mensalidade_pelo_faturamento: bool = False
 
 
 class ExternoIn(BaseModel):
@@ -113,6 +127,7 @@ class DarAcessoIn(BaseModel):
     inicio_contrato: date | None = None
     dias_teste: int | None = Field(default=None, ge=1, le=90)
     dominios: list[str] = []
+    mensalidade_pelo_faturamento: bool | None = None  # ausente = fica como estava na ficha
 
 
 class StatusIn(BaseModel):
@@ -186,7 +201,9 @@ def _plano_out(p: Plano | None) -> dict | None:
 
 
 def _valor(c: Cliente) -> Decimal | None:
-    if not c.plano or c.tipo == "externo":  # sem acesso não tem plano (o de antes só fica guardado para a volta)
+    """Preço de tabela do plano. None sem acesso (o plano de antes só fica guardado para a volta) e na mensalidade
+    cobrada pelo Faturamento: aí o preço é o das regras recorrentes (`cobranca_faturamento`), nunca o da tabela."""
+    if not c.plano or c.tipo == "externo" or c.mensalidade_pelo_faturamento:
         return None
     return c.plano.preco_anual if c.ciclo == "anual" else c.plano.preco_mensal
 
@@ -195,6 +212,8 @@ def _cliente_out(c: Cliente) -> dict:
     from sqlalchemy.orm import object_session
 
     n, pct = indicacao.desconto(object_session(c), c)
+    if c.mensalidade_pelo_faturamento:  # o desconto por indicação não se aplica sozinho na regra do Faturamento
+        pct = Decimal(0)
     valor = _valor(c)
     return {"indicado_por": {"id": c.indicado_por.id, "nome": c.indicado_por.nome} if c.indicado_por else None,
             "indicado_por_id": c.indicado_por_id, "indicacoes_ativas": n, "desconto_percentual": _d(pct),
@@ -210,7 +229,23 @@ def _saidas(ctx, db, clientes: list[Cliente]) -> list[dict]:
     situacoes = cadastro.conferir(ctx.db, ctx.tenant_id, clientes)
     ctx.db.commit()
     db.commit()
-    return [{**_cliente_out(c), "tomador_id": c.tomador_id, "cadastro": situacoes[c.id]} for c in clientes]
+    precos = _precos_pelo_faturamento(ctx, clientes)
+    return [{**_cliente_out(c), "tomador_id": c.tomador_id, "cadastro": situacoes[c.id],
+             "cobranca_faturamento": precos.get(c.id)} for c in clientes]
+
+
+def _precos_pelo_faturamento(ctx, clientes: list[Cliente]) -> dict[int, dict]:
+    """Mensalidade cobrada pelo Faturamento: o valor exibido é o das regras recorrentes ativas do cliente no
+    Faturamento do admin (ctx.db), nunca o preço do plano."""
+    quem = [c for c in clientes if c.mensalidade_pelo_faturamento and c.tipo == "escritorio"]
+    if not quem:
+        return {}
+    por_tomador = faturamento_admin.valor_pelo_faturamento(ctx.db, ctx.tenant_id, [c.tomador_id for c in quem])
+    saida = {}
+    for c in quem:
+        v = por_tomador.get(c.tomador_id) or dict(faturamento_admin.SEM_REGRA)
+        saida[c.id] = {**v, "valor": _d(v["valor"])}
+    return saida
 
 
 def _saida(ctx, db, c: Cliente) -> dict:
@@ -229,7 +264,8 @@ def _cliente_base(c: Cliente) -> dict:
             # externo que já teve acesso: o banco continua guardado e volta se o acesso for devolvido
             "ambiente_guardado": externo and c.banco is not None,
             "dominios": [] if externo else [{"id": d.id, "host": d.host} for d in c.dominios],
-            "robos": [] if externo else c.robos or []}
+            "robos": [] if externo else c.robos or [],
+            "mensalidade_pelo_faturamento": bool(c.mensalidade_pelo_faturamento) and not externo}
 
 
 def _cliente(db, cid: int) -> Cliente:
@@ -338,7 +374,7 @@ def mrr_dos_planos(db) -> Decimal:
     """Mensalidades de plano dos escritórios ativos/suspensos, trazidas para o mês (anual ÷ 12)."""
     mrr = Decimal(0)
     for c in db.scalars(select(Cliente).where(Cliente.tipo == "escritorio", Cliente.status.in_(("ativo", "suspenso")))):
-        if c.plano:
+        if c.plano and not c.mensalidade_pelo_faturamento:  # esse paga pela regra do Faturamento, não pelo plano
             mrr += c.plano.preco_anual / 12 if c.ciclo == "anual" else c.plano.preco_mensal
     return mrr
 
@@ -377,6 +413,7 @@ def criar_cliente(dados: ClienteNovoIn, ctx: Painel):
     teste_ate = ficha.pop("teste_ate")
     slug = (dados.slug or _slug_de(nome)).lower()
     ficha["email_financeiro"] = ficha.get("email_financeiro") or str(dados.admin_email).lower()  # o "1º acesso" usa este e-mail
+    ficha["mensalidade_pelo_faturamento"] = dados.mensalidade_pelo_faturamento  # antes da 1ª cobrança: ela não nasce
     try:
         cliente, link = service.provisionar(slug, nome, admin_nome=dados.admin_nome, admin_email=str(dados.admin_email),
                                             dias_teste=dados.dias_teste, dominios=dados.dominios, primeiro_acesso=True,
@@ -433,6 +470,8 @@ def dar_acesso(cid: int, dados: DarAcessoIn, ctx: Painel):
         tinha_ambiente, nome, financeiro = c.banco is not None, c.nome, c.email_financeiro
     email = str(dados.admin_email).lower() if dados.admin_email else financeiro
     ficha = {"plano_id": dados.plano_id, "ciclo": dados.ciclo, "inicio_contrato": dados.inicio_contrato or date.today()}
+    if dados.mensalidade_pelo_faturamento is not None:
+        ficha["mensalidade_pelo_faturamento"] = dados.mensalidade_pelo_faturamento
     if email and not financeiro:
         ficha["email_financeiro"] = email  # o botão "1º acesso" do login procura por este e-mail
     try:
@@ -579,6 +618,100 @@ def alterar_cliente(cid: int, dados: FichaIn, ctx: Painel):
         ctx.auditar("admin.cliente.alterar", "controle_cliente", c.id, descricao=c.nome)
         ctx.db.commit()
         return _saida(ctx, db, c)
+
+
+# ================================================================ mensalidade cobrada pelo Faturamento
+@router.put("/clientes/{cid}/mensalidade-faturamento")
+def mensalidade_pelo_faturamento(cid: int, dados: MensalidadeFaturamentoIn, ctx: Painel):
+    """Preço negociado fora da tabela: ligado, o plano nunca gera a mensalidade (nem excedentes, nem cartão) e o valor
+    exibido é o das regras recorrentes do cliente no Faturamento. O plano continua valendo para recursos e limites.
+    Com cartão recorrente ativo, ligar cancela a assinatura no Mercado Pago, só com `cancelar_cartao` (409 sem ele)."""
+    from app.controle import cobranca
+    from app.controle.mercadopago import ErroMercadoPago
+    from app.controle.models import Cobranca
+
+    with SessaoControle() as db:
+        c = _escritorio(db, cid)
+        antes = bool(c.mensalidade_pelo_faturamento)
+        cartao = None
+        if dados.ligado and not antes and c.mp_assinatura_id and c.mp_assinatura_status not in ("cancelled", None):
+            if not dados.cancelar_cartao:
+                raise HTTPException(409, "Este escritório paga a mensalidade do plano no cartão recorrente do Mercado "
+                                         "Pago. Para a cobrança passar ao Faturamento, a assinatura do cartão é "
+                                         "cancelada no Mercado Pago (senão ele seria cobrado duas vezes).")
+            try:
+                cobranca.mp(cobranca.config(db)).alterar_assinatura(c.mp_assinatura_id, status="cancelled")
+            except (ErroMercadoPago, cobranca.RegraCobranca) as e:
+                raise HTTPException(400, "Não deu para cancelar a assinatura do cartão no Mercado Pago, e sem isso o "
+                                         f"cliente continuaria sendo debitado. Nada mudou. Tente de novo. ({e})") from e
+            c.mp_assinatura_status = "cancelled"
+            cartao = c.mp_assinatura_id
+        if dados.ligado:
+            c.forma_pagamento = "link"
+        c.mensalidade_pelo_faturamento = dados.ligado
+        db.commit()
+        # o que já tinha sido gerado não é mexido: a tela avisa para cancelar à mão se for o caso
+        abertas = db.scalar(select(func.count(Cobranca.id)).where(
+            Cobranca.cliente_id == c.id, Cobranca.tipo == "mensalidade", Cobranca.status == "pendente")) or 0
+        desc = ("mensalidade passa a ser cobrada pelo Faturamento (o plano não gera mais cobrança)" if dados.ligado
+                else "mensalidade volta a ser gerada pelo plano")
+        if cartao:
+            desc += f"; assinatura do cartão {cartao} cancelada no Mercado Pago"
+        ctx.auditar("admin.cliente.mensalidade_faturamento", "controle_cliente", c.id, descricao=f"{c.nome}: {desc}",
+                    antes={"mensalidade_pelo_faturamento": antes},
+                    depois={"mensalidade_pelo_faturamento": dados.ligado})
+        ctx.db.commit()
+        return {**_saida(ctx, db, c), "mensalidades_em_aberto": abertas if dados.ligado else 0,
+                "cartao_cancelado": bool(cartao)}
+
+
+# ================================================================ recursos do plano (com exceções por cliente)
+def _recursos_out(c: Cliente) -> dict:
+    do_plano = list(c.plano.recursos or []) if c.plano else []
+    efetivos = planos.efetivos(c)
+    return {
+        "todos": bool(c.recursos_todos), "extras": list(c.recursos_extras or []),
+        "retirados": list(c.recursos_retirados or []), "plano": c.plano.nome if c.plano else None,
+        "efetivos": efetivos,  # None = tudo liberado
+        "catalogo": [{"chave": k, "rotulo": v, "base": k in planos.RECURSOS_BASE, "no_plano": k in do_plano,
+                      "liberado": efetivos is None or k in efetivos} for k, v in planos.RECURSOS.items()],
+    }
+
+
+@router.get("/clientes/{cid}/recursos")
+def ler_recursos(cid: int, ctx: Painel):
+    with SessaoControle() as db:
+        return _recursos_out(_escritorio(db, cid))
+
+
+@router.put("/clientes/{cid}/recursos")
+def alterar_recursos(cid: int, dados: RecursosIn, ctx: Painel):
+    """Exceções do plano só para este cliente: liberar ou tirar recursos, ou liberar todos (ignorar o plano)."""
+    invalidos = (set(dados.extras) | set(dados.retirados)) - set(planos.RECURSOS)
+    if invalidos:
+        raise HTTPException(400, f"Recurso desconhecido: {', '.join(sorted(invalidos))}")
+    with SessaoControle() as db:
+        c = _escritorio(db, cid)
+        do_plano = set(c.plano.recursos or []) if c.plano else set()
+        base = set(planos.RECURSOS_BASE)
+        # só guarda a exceção que muda algo: extra fora do plano, retirado dentro dele (a base nunca sai)
+        extras = [k for k in planos.RECURSOS if k in dados.extras and k not in do_plano and k not in base]
+        retirados = [k for k in planos.RECURSOS if k in dados.retirados and k in do_plano and k not in base]
+        antes = _recursos_out(c)
+        c.recursos_todos, c.recursos_extras, c.recursos_retirados = dados.todos, extras, retirados
+        db.commit()
+        service.limpar_cache()  # vale no próximo clique do escritório
+        depois = _recursos_out(c)
+        partes = ["todos liberados (ignora o plano)" if c.recursos_todos else "segue o plano"]
+        if extras:
+            partes.append("+ " + ", ".join(extras))
+        if retirados:
+            partes.append("- " + ", ".join(retirados))
+        ctx.auditar("admin.cliente.recursos", "controle_cliente", c.id, descricao=f"{c.nome}: {'; '.join(partes)}",
+                    antes={k: antes[k] for k in ("todos", "extras", "retirados", "efetivos")},
+                    depois={k: depois[k] for k in ("todos", "extras", "retirados", "efetivos")})
+        ctx.db.commit()
+        return depois
 
 
 @router.post("/clientes/{cid}/status")
@@ -926,6 +1059,7 @@ def alterar_plano(pid: int, dados: PlanoIn, ctx: Painel):
             raise HTTPException(404, "Plano não encontrado.")
         _salvar_plano(db, p, dados)
         db.commit()
+        service.limpar_cache()  # os recursos do plano valem no próximo clique dos escritórios
         ctx.auditar("admin.plano.alterar", "controle_plano", p.id, descricao=p.nome)
         ctx.db.commit()
         return _plano_out(p)
@@ -1008,7 +1142,11 @@ def gerar_contrato(cid: int, dados: GerarContratoIn, ctx: Painel):
         m = db.get(ModeloContrato, dados.modelo_id)
         if not m or not m.ativo:
             raise HTTPException(400, "Modelo não encontrado ou inativo.")
-        corpo, vazias = contratos.preencher(m.corpo, c)
+        preco = None
+        if c.mensalidade_pelo_faturamento and c.tipo == "escritorio":  # o valor negociado, não o da tabela
+            preco = faturamento_admin.valor_pelo_faturamento(ctx.db, ctx.tenant_id, [c.tomador_id]).get(
+                c.tomador_id, faturamento_admin.SEM_REGRA)
+        corpo, vazias = contratos.preencher(m.corpo, c, preco)
         k = ContratoCliente(cliente_id=c.id, modelo_id=m.id, titulo=f"{m.nome} — {c.nome}", corpo=corpo)
         db.add(k)
         db.commit()

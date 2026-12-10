@@ -28,6 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useRecursos } from "@/lib/recursos";
 import { data, moeda } from "@/lib/format";
 import { type Colaborador, ROTULO_CONTRATO } from "@/lib/rh";
 
@@ -39,7 +40,8 @@ export default function FichaColaboradorPage() {
   const qc = useQueryClient();
   const { pode } = useAuth();
   const podeEditar = pode("rh_colaboradores.editar");
-  const abasExtras = ABAS_EXTRAS.filter((a) => pode(a.permissao));
+  const tem = useRecursos();
+  const abasExtras = ABAS_EXTRAS.filter((a) => pode(a.permissao) && tem(a.recurso));
   const podeExcluir = pode("rh_colaboradores.excluir");
   const veRemuneracao = pode("rh_remuneracao.ver");
   const editaRemuneracao = pode("rh_remuneracao.editar");

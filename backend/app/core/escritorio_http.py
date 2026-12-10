@@ -68,3 +68,33 @@ class EscritorioMiddleware:
             await self.app(scope, receive, send)
         finally:
             tenancy._atual.reset(token)
+
+
+class RecursoMiddleware:
+    """O plano manda: rota de módulo que o escritório não contratou é recusada aqui, num ponto só, antes de qualquer
+    rota (inclusive as públicas e o conector MCP, que não passam por deps.get_contexto). O mapa rota → recurso fica em
+    core/permissoes.py; o que vale para cada escritório vem do controle (tenancy.recursos_de, com cache curto).
+    Precisa rodar DEPOIS do EscritorioMiddleware (o escritório do pedido já definido)."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        from app.core.permissoes import MSG_FORA_DO_PLANO, RECURSO_FORA_DO_PLANO, recurso_da_rota
+
+        if scope["type"] != "http" or not tenancy.multi() or scope.get("method") == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+        recurso = recurso_da_rota(scope.get("path", ""))
+        esc = tenancy.atual()
+        if recurso and esc is not None and not esc.mayacorp:
+            liberados = await anyio.to_thread.run_sync(tenancy.recursos_de, esc)
+            if liberados is not None and recurso not in liberados:
+                from fastapi.responses import JSONResponse
+
+                publica = scope.get("path", "").startswith("/api/public/")
+                corpo = {"detail": "Página não encontrada." if publica else MSG_FORA_DO_PLANO,
+                         "codigo": RECURSO_FORA_DO_PLANO, "recurso": recurso}
+                await JSONResponse(status_code=404 if publica else 403, content=corpo)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)

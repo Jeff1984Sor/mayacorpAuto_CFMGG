@@ -24,6 +24,7 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { api } from "@/lib/api";
 import { useUsaContrato } from "@/lib/contrato";
 import { useAuth } from "@/lib/auth";
+import { useRecurso } from "@/lib/recursos";
 import { ROTULO_TIPO_DE_CASO, type TipoDeCaso, TIPOS_DE_CASO, TOM_STATUS_CASO } from "@/lib/casos";
 import type { CasoOut, StatusCaso } from "@/lib/faturamento";
 import { data, moeda } from "@/lib/format";
@@ -34,6 +35,7 @@ export default function CasosPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const { pode } = useAuth();
+  const temRelatorios = useRecurso("relatorios");
   const podeEditar = pode("casos.editar");
   const podeExcluir = pode("casos.excluir");
   const [q, setQ] = useState("");
@@ -77,9 +79,11 @@ export default function CasosPage() {
         migalhas={[{ label: "Cadastros" }, { label: "Casos" }]}
         acoes={
           <>
-            <Button variant="outline" render={<Link href="/relatorios#casos" />}>
-              <ChartPie /> Relatórios
-            </Button>
+            {temRelatorios && (
+              <Button variant="outline" render={<Link href="/relatorios#casos" />}>
+                <ChartPie /> Relatórios
+              </Button>
+            )}
             <PlanilhaAcoes recurso="casos" rotulo="casos" podeImportar={pode("casos.importar")} />
             {podeEditar && (
               <Button onClick={() => setNovo(true)}>

@@ -313,3 +313,45 @@ def normalizar(permissoes: list[str]) -> list[str]:
     ok = {p for p in permissoes if p in TODAS}
     ok |= {f"{p.split('.')[0]}.ver" for p in ok if f"{p.split('.')[0]}.ver" in TODAS}
     return sorted(ok)
+
+
+# ------------------------------------------------------------------------------------------------- rota → recurso do plano
+# Cada recurso do plano (app/controle/planos.py · RECURSOS) libera um módulo. Sem o recurso, o servidor recusa a rota com
+# 403 e o código abaixo (a tela troca o erro por "Recurso não incluído no seu plano"); nas rotas públicas, 404.
+# Vale só com um banco por escritório; o admin da MayaCorp e a instalação de banco único têm tudo (tenancy.recursos_de).
+# A primeira regra que casa vence. "gestao" e "partes" são a base: nunca aparecem aqui. "automacoes" e "contador" ainda
+# não têm rotas próprias (ficam sem bloqueio).
+RECURSO_FORA_DO_PLANO = "recurso_fora_do_plano"
+MSG_FORA_DO_PLANO = "Este recurso não está incluído no plano do escritório."
+
+_REGRAS_RECURSO: list[tuple[str, str]] = [
+    # Meu RH (/rh/eu): cada seção é do módulo dela; o resto (ficha, recibos, documentos) é do RH núcleo
+    (r"/rh/eu/equipamentos(/|$)", "equipamentos"),
+    (r"/rh/eu/(ferias|ausencias|andamentos|aprovacoes|beneficios|onboarding)(/|$)", "rh_ferias"),
+    (r"/rh/eu/(ponto|equipe)(/|$)", "rh_ponto"),
+    (r"/rh/eu/(desempenho|treinamentos)(/|$)", "rh_talentos"),
+    (r"/rh/(ausencias|ferias|tipos-ausencia|periodos|beneficios|onboarding)(/|$)", "rh_ferias"),
+    (r"/rh/ponto(/|$)", "rh_ponto"),
+    (r"/rh/(desempenho|recrutamento|treinamentos)(/|$)", "rh_talentos"),
+    (r"/rh(/|$)", "rh"),
+    (r"/equipamentos(/|$)", "equipamentos"),
+    (r"/public/termo-equipamento(/|$)", "equipamentos"),
+    (r"/public/vagas(/|$)", "rh_talentos"),
+    (r"/public/treinamentos(/|$)", "rh_talentos"),
+    (r"/boletos(/|$)", "boletos"),
+    (r"/relatorios(/|$)", "relatorios"),
+    (r"/financeiro/comissoes(/|$)", "comissoes"),
+    (r"/config/usuarios/(\d+/)?comissoes(/|$)", "comissoes"),  # regras de comissão na ficha do profissional
+    (r"/financeiro/conciliacao(/|$)", "conciliacao"),
+    (r"/mcp(/|$)", "claude"),  # conector MCP, OAuth dele e Minha conta › Claude (conexões)
+    (r"/crm(/|$)", "crm"),
+]
+_COMPILADAS_RECURSO = [(re.compile(A + rx), r) for rx, r in _REGRAS_RECURSO]
+
+
+def recurso_da_rota(caminho: str) -> str | None:
+    """Recurso do plano que a rota exige (None = base, sempre liberada)."""
+    for rx, recurso in _COMPILADAS_RECURSO:
+        if rx.match(caminho):
+            return recurso
+    return None

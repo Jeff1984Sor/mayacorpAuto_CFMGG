@@ -50,6 +50,7 @@ const vazio = (): Comercial => ({
   admin_email: "",
   dias_teste: 15,
   dominios: [],
+  mensalidade_pelo_faturamento: false,
 });
 
 const nulo = (v: string | null) => (v && v.trim() ? v.trim() : null);
@@ -168,6 +169,7 @@ export function ClienteDialog({
         admin_email: f.admin_email.trim(),
         dias_teste: f.dias_teste || null,
         dominios: dominio.trim() ? [dominio.trim()] : [],
+        mensalidade_pelo_faturamento: !!f.mensalidade_pelo_faturamento,
       };
       return api.post<ClienteSaaS>("/admin/clientes", corpo);
     },
@@ -250,9 +252,11 @@ export function ClienteDialog({
         label="Plano"
         htmlFor="cli-plano"
         dica={
-          plano
-            ? `${moeda(f.ciclo === "anual" ? plano.preco_anual : plano.preco_mensal)} por ${f.ciclo === "anual" ? "ano" : "mês"}`
-            : undefined
+          plano && (cliente?.mensalidade_pelo_faturamento || (!cliente && f.mensalidade_pelo_faturamento))
+            ? "Mensalidade cobrada pelo Faturamento: o preço do plano não vale para este cliente."
+            : plano
+              ? `${moeda(f.ciclo === "anual" ? plano.preco_anual : plano.preco_mensal)} por ${f.ciclo === "anual" ? "ano" : "mês"}`
+              : undefined
         }
       >
         <NativeSelect
@@ -316,6 +320,22 @@ export function ClienteDialog({
             }
           />
         </Field>
+      )}
+      {!cliente && (
+        <label className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm sm:col-span-2">
+          <Checkbox
+            className="mt-0.5"
+            checked={!!f.mensalidade_pelo_faturamento}
+            onCheckedChange={(v) => set("mensalidade_pelo_faturamento", !!v)}
+          />
+          <span>
+            Mensalidade cobrada pelo Faturamento (não gerar a mensalidade do plano)
+            <span className="block text-xs text-muted-foreground">
+              Para preço negociado: nenhuma cobrança do plano nasce, nem a 1ª. Depois de criar, cadastre a regra
+              recorrente na aba Cobranças da ficha; o plano continua definindo recursos e limites.
+            </span>
+          </span>
+        </label>
       )}
       <Field
         label="Indicado por"

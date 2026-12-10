@@ -86,6 +86,8 @@ export interface NavItem {
   painel?: boolean;
   /** Robô feito sob medida: só aparece para o escritório que tem o robô liberado (Clientes › Ficha no admin). */
   robo?: string;
+  /** Recurso do plano do escritório (lib/recursos.ts): sem ele o item some e a página mostra "não incluído no plano". */
+  recurso?: string;
   /** Some no admin MayaCorp: item de advocacia, ou o equivalente fica no grupo MayaCorp (um menu só). */
   foraDoPainel?: boolean;
   exato?: boolean;
@@ -112,17 +114,17 @@ export const NAV: NavGrupo[] = [
     itens: [
       { label: "Início", href: "/", icone: Home, exato: true },
       { label: "Comunicador", href: "/comunicador", icone: MessagesSquare, permissao: "comunicador.usar", atalho: "G M", badge: "comunicador" },
-      { label: "Relatórios", href: "/relatorios", icone: ChartPie, foraDoPainel: true },
+      { label: "Relatórios", href: "/relatorios", icone: ChartPie, foraDoPainel: true, recurso: "relatorios" },
     ],
   },
   {
     // CRM: vale para os escritórios e para o admin da MayaCorp (prospects da própria MayaCorp)
     titulo: "Comercial",
     itens: [
-      { label: "Hoje", href: "/comercial", icone: Sun, permissao: "crm_oportunidades.ver", exato: true },
-      { label: "Prospects", href: "/comercial/prospects", icone: Target, permissao: "crm_prospects.ver" },
-      { label: "Funil", href: "/comercial/funil", icone: KanbanSquare, permissao: "crm_oportunidades.ver" },
-      { label: "Dashboard comercial", href: "/comercial/dashboard", icone: Handshake, permissao: "crm_oportunidades.ver" },
+      { label: "Hoje", href: "/comercial", icone: Sun, permissao: "crm_oportunidades.ver", exato: true, recurso: "crm" },
+      { label: "Prospects", href: "/comercial/prospects", icone: Target, permissao: "crm_prospects.ver", recurso: "crm" },
+      { label: "Funil", href: "/comercial/funil", icone: KanbanSquare, permissao: "crm_oportunidades.ver", recurso: "crm" },
+      { label: "Dashboard comercial", href: "/comercial/dashboard", icone: Handshake, permissao: "crm_oportunidades.ver", recurso: "crm" },
     ],
   },
   {
@@ -144,7 +146,7 @@ export const NAV: NavGrupo[] = [
       { label: "Revisões", href: "/faturamento/revisoes", icone: FileSearch, permissao: "revisoes.ver", badge: "revisoes" },
       { label: "Fluxo de Faturamento", href: "/faturamento/fluxo", icone: KanbanSquare, permissao: "faturas.ver" },
       { label: "Faturas", href: "/nfse/faturas", icone: ReceiptText, permissao: "faturas.ver", atalho: "G F" },
-      { label: "Boletos", href: "/boletos", icone: Barcode, permissao: "boletos.ver" },
+      { label: "Boletos", href: "/boletos", icone: Barcode, permissao: "boletos.ver", recurso: "boletos" },
       { label: "Relatório de Faturamento", href: "/faturamento/relatorio", icone: BarChart3, permissao: "relatorio_faturamento.ver" },
       { label: "Projeção de Impostos", href: "/faturamento/impostos", icone: Calculator, permissao: "impostos.ver" },
     ],
@@ -154,7 +156,7 @@ export const NAV: NavGrupo[] = [
     itens: [
       { label: "Contas", href: "/financeiro/contas", icone: Wallet, permissao: "contas_bancarias.ver" },
       { label: "Nova conta", href: "/financeiro/nova-conta", icone: Plus, permissao: "contas_bancarias.editar" },
-      { label: "Conciliação", href: "/financeiro/conciliacao", icone: GitCompareArrows, permissao: "conciliacao.ver" },
+      { label: "Conciliação", href: "/financeiro/conciliacao", icone: GitCompareArrows, permissao: "conciliacao.ver", recurso: "conciliacao" },
       { label: "Previsão de Caixa", href: "/financeiro/previsao-caixa", icone: ChartLine, permissao: "relatorios_fin.ver" },
       { label: "Fluxo de Caixa", href: "/financeiro/fluxo-caixa", icone: ArrowLeftRight, permissao: "relatorios_fin.ver" },
       { label: "DRE", href: "/financeiro/dre", icone: ListOrdered, permissao: "relatorios_fin.ver" },
@@ -168,26 +170,26 @@ export const NAV: NavGrupo[] = [
       { label: "Nova conta", href: "/financeiro/pagar/nova", icone: FilePlus2, permissao: "contas_pagar.editar" },
       { label: "Categorias e Subcategorias", href: "/financeiro/categorias", icone: FolderTree, permissao: "categorias_fin.ver" },
       { label: "Fornecedores", href: "/financeiro/fornecedores", icone: Truck, permissao: "fornecedores.ver" },
-      { label: "Comissões", href: "/financeiro/comissoes", icone: BadgePercent, permissao: "comissoes.ver" },
+      { label: "Comissões", href: "/financeiro/comissoes", icone: BadgePercent, permissao: "comissoes.ver", recurso: "comissoes" },
       { label: "Baixar modelo (.xlsx)", href: "/financeiro/pagar/modelo", icone: Download, permissao: "contas_pagar.editar" },
     ],
   },
   {
     titulo: "RH",
     itens: [
-      { label: "Painel de RH", href: "/rh", icone: LayoutDashboard, permissao: "rh_painel.ver", exato: true, foraDoPainel: true },
-      { label: "Colaboradores", href: "/rh/colaboradores", icone: UsersRound, permissao: "rh_colaboradores.ver", foraDoPainel: true },
-      { label: "Organograma", href: "/rh/organograma", icone: Network, permissao: "rh_colaboradores.ver", foraDoPainel: true },
-      { label: "Férias e ausências", href: "/rh/ferias", icone: Plane, permissao: "rh_ausencias.ver", foraDoPainel: true },
-      { label: "Ponto", href: "/rh/ponto", icone: Timer, permissao: "rh_ponto.ver", foraDoPainel: true },
-      { label: "Benefícios", href: "/rh/beneficios", icone: Gift, permissao: "rh_beneficios.ver", foraDoPainel: true },
-      { label: "Onboarding", href: "/rh/onboarding", icone: Rocket, permissao: "rh_onboarding.ver", foraDoPainel: true },
-      { label: "Desempenho", href: "/rh/desempenho", icone: Target, permissao: "rh_desempenho.ver", foraDoPainel: true },
-      { label: "Recrutamento", href: "/rh/recrutamento", icone: UserPlus, permissao: "rh_recrutamento.ver", foraDoPainel: true },
-      { label: "Treinamentos", href: "/rh/treinamentos", icone: GraduationCap, permissao: "rh_treinamentos.ver", foraDoPainel: true },
-      { label: "Equipamentos", href: "/rh/equipamentos", icone: Laptop, permissao: "equipamentos.ver", foraDoPainel: true },
-      { label: "Configurações do RH", href: "/rh/configuracoes", icone: Contact, permissao: "rh_remuneracao.editar", foraDoPainel: true },
-      { label: "Meu RH", href: "/meu-rh", icone: IdCard, foraDoPainel: true },
+      { label: "Painel de RH", href: "/rh", icone: LayoutDashboard, permissao: "rh_painel.ver", exato: true, foraDoPainel: true, recurso: "rh" },
+      { label: "Colaboradores", href: "/rh/colaboradores", icone: UsersRound, permissao: "rh_colaboradores.ver", foraDoPainel: true, recurso: "rh" },
+      { label: "Organograma", href: "/rh/organograma", icone: Network, permissao: "rh_colaboradores.ver", foraDoPainel: true, recurso: "rh" },
+      { label: "Férias e ausências", href: "/rh/ferias", icone: Plane, permissao: "rh_ausencias.ver", foraDoPainel: true, recurso: "rh_ferias" },
+      { label: "Ponto", href: "/rh/ponto", icone: Timer, permissao: "rh_ponto.ver", foraDoPainel: true, recurso: "rh_ponto" },
+      { label: "Benefícios", href: "/rh/beneficios", icone: Gift, permissao: "rh_beneficios.ver", foraDoPainel: true, recurso: "rh_ferias" },
+      { label: "Onboarding", href: "/rh/onboarding", icone: Rocket, permissao: "rh_onboarding.ver", foraDoPainel: true, recurso: "rh_ferias" },
+      { label: "Desempenho", href: "/rh/desempenho", icone: Target, permissao: "rh_desempenho.ver", foraDoPainel: true, recurso: "rh_talentos" },
+      { label: "Recrutamento", href: "/rh/recrutamento", icone: UserPlus, permissao: "rh_recrutamento.ver", foraDoPainel: true, recurso: "rh_talentos" },
+      { label: "Treinamentos", href: "/rh/treinamentos", icone: GraduationCap, permissao: "rh_treinamentos.ver", foraDoPainel: true, recurso: "rh_talentos" },
+      { label: "Equipamentos", href: "/rh/equipamentos", icone: Laptop, permissao: "equipamentos.ver", foraDoPainel: true, recurso: "equipamentos" },
+      { label: "Configurações do RH", href: "/rh/configuracoes", icone: Contact, permissao: "rh_remuneracao.editar", foraDoPainel: true, recurso: "rh" },
+      { label: "Meu RH", href: "/meu-rh", icone: IdCard, foraDoPainel: true, recurso: "rh" },
     ],
   },
   {
@@ -231,7 +233,7 @@ export const NAV: NavGrupo[] = [
       { label: "Parâmetros fiscais", href: "/configuracoes/parametros-fiscais", icone: Percent, permissao: "cfg_parametros.ver" },
       { label: "Notificações e e-mail", href: "/configuracoes/notificacoes", icone: Mail, permissao: "cfg_notificacoes.ver" },
       { label: "Tribunais", href: "/configuracoes/tribunais", icone: Scale, permissao: "cfg_tribunais.ver" },
-      { label: "Comercial", href: "/configuracoes/comercial", icone: Handshake, permissao: "crm_config.ver" },
+      { label: "Comercial", href: "/configuracoes/comercial", icone: Handshake, permissao: "crm_config.ver", recurso: "crm" },
       { label: "Auditoria", href: "/auditoria", icone: ScrollText, permissao: "auditoria.ver" },
     ],
   },
@@ -251,13 +253,15 @@ export function navPara(
   robos: string[] | null = null,
   /** Configurações › Faturamento: sem a figura do contrato, o item some do menu. */
   usaContrato = true,
+  /** Recursos do plano do escritório (null = todos). */
+  recursos: string[] | null = null,
 ): NavGrupo[] {
   if (!pode) return [];
   return NAV.map((g) => ({
     ...g,
     itens: g.itens.filter(
       (i) => (!i.permissao || pode(i.permissao)) && (!i.equipe || equipeMayaCorp) && (!i.painel || painelMayaCorp) && !(i.foraDoPainel && painelMayaCorp) &&
-        (!i.robo || robos === null || robos.includes(i.robo)) && (usaContrato || i.href !== "/faturamento/contratos"),
+        (!i.robo || robos === null || robos.includes(i.robo)) && (!i.recurso || recursos === null || recursos.includes(i.recurso)) && (usaContrato || i.href !== "/faturamento/contratos"),
     ),
   })).filter((g) => g.itens.length > 0);
 }

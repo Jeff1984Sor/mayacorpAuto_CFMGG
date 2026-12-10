@@ -50,6 +50,8 @@ import { TrocarSenhaDialog } from "./trocar-senha-dialog";
 import { UserAvatar } from "./user-avatar";
 import { ativo, itemDaRota, navPara, type NavItem } from "./nav";
 import { SemAcesso } from "./sem-acesso";
+import { ForaDoPlano } from "./fora-do-plano";
+import { EVENTO_FORA_DO_PLANO, useRecursos } from "@/lib/recursos";
 import { useUsaContrato } from "@/lib/contrato";
 
 const PERFIL_LABEL = { admin: "Administrador", operador: "Operador", visualizador: "Visualizador" } as const;
@@ -205,7 +207,7 @@ function SidebarConteudo({ recolhido, onNavigate, onRecolher }: { recolhido: boo
   const usaContrato = useUsaContrato();
   const { nome_exibicao } = useBrand();
   const pathname = usePathname();
-  const grupos = navPara(usuario && pode, usuario?.equipe_mayacorp, usuario?.painel_mayacorp, usuario?.robos ?? null, usaContrato);
+  const grupos = navPara(usuario && pode, usuario?.equipe_mayacorp, usuario?.painel_mayacorp, usuario?.robos ?? null, usaContrato, usuario?.recursos ?? null);
   const { fechados, alternar } = useGruposRecolhidos();
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-sidebar text-sidebar-foreground">
@@ -429,6 +431,25 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   );
 }
 
+/**
+ * A API recusou por falta do recurso do plano (o plano mudou com a tela aberta): recarrega o usuário (menu e recursos)
+ * e, se o recurso recusado é o da página aberta, troca a página pelo aviso. Recusa de outro módulo (um pedaço da
+ * tela) não derruba a página inteira.
+ */
+function useForaDoPlanoDaApi(pathname: string, recursoDaRota: string | undefined): string | null {
+  const qc = useQueryClient();
+  const [recusa, setRecusa] = useState<{ recurso: string; pathname: string } | null>(null);
+  useEffect(() => {
+    const ouvir = (e: Event) => {
+      setRecusa({ recurso: (e as CustomEvent<string>).detail, pathname: window.location.pathname });
+      qc.invalidateQueries({ queryKey: ["me"] });
+    };
+    window.addEventListener(EVENTO_FORA_DO_PLANO, ouvir);
+    return () => window.removeEventListener(EVENTO_FORA_DO_PLANO, ouvir);
+  }, [qc]);
+  return recusa && recusa.pathname === pathname && !!recursoDaRota && recusa.recurso === recursoDaRota ? recusa.recurso : null;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [recolhido, alternar] = useRecolhido();
   const [gaveta, setGaveta] = useState(false);
@@ -437,6 +458,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // bloqueio leve por página: o servidor já recusa os dados, aqui só trocamos a tela por um aviso amigável
   const rota = itemDaRota(pathname);
   const bloqueada = !!rota && ((!!rota.permissao && !pode(rota.permissao)) || (!!rota.equipe && !usuario?.equipe_mayacorp) || (!!rota.painel && !usuario?.painel_mayacorp) || (!!rota.foraDoPainel && !!usuario?.painel_mayacorp) || (!!rota.robo && !!usuario?.robos && !usuario.robos.includes(rota.robo)));
+  // recurso do plano: pelo endereço (menu) ou pela recusa da API (403 "recurso_fora_do_plano", lib/recursos.ts)
+  const tem = useRecursos();
+  const recusado = useForaDoPlanoDaApi(pathname, rota?.recurso);
+  const foraDoPlano = !!rota?.recurso && !tem(rota.recurso) ? rota.recurso : recusado;
   // eslint-disable-next-line react-hooks/set-state-in-effect -- fecha a gaveta ao navegar
   useEffect(() => setGaveta(false), [pathname]);
   // o admin MayaCorp tem endereço próprio: entrou pelo endereço do MayaJus, vai para o login de lá
@@ -485,7 +510,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {pode("comunicador.usar") && <ComunicadorWidget />}
 
       <main className="min-h-dvh pt-[calc(var(--tb)+var(--faixa))] transition-[padding] duration-200 lg:pl-(--sb)">
-        <div className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{bloqueada ? <SemAcesso /> : children}</div>
+        <div className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{foraDoPlano ? <ForaDoPlano recurso={foraDoPlano} /> : bloqueada ? <SemAcesso /> : children}</div>
       </main>
     </>
   );

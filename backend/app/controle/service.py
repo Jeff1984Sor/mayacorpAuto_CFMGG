@@ -57,6 +57,21 @@ def robos_do(slug: str) -> list[str]:
     return valor
 
 
+def recursos_do(slug: str) -> list[str] | None:
+    """Recursos do plano liberados para o escritório (None = todos). Cache curto, como os robôs."""
+    from app.controle import planos
+
+    agora = time.monotonic()
+    hit = _cache.get(("recursos", slug))
+    if hit and agora - hit[0] < _TTL:
+        return hit[1]
+    with SessaoControle() as db:
+        c = db.scalar(select(Cliente).where(Cliente.slug == slug))
+        valor = planos.efetivos(c) if c is not None else list(planos.RECURSOS_BASE)
+    _cache[("recursos", slug)] = (agora, valor)
+    return valor
+
+
 def normalizar_host(host: str) -> str:
     return host.split(":")[0].strip().lower().rstrip(".")
 
@@ -341,7 +356,7 @@ def dar_acesso(cliente_id: int, *, admin_email: str | None, dias_teste: int | No
     with SessaoControle() as db:
         c = db.get(Cliente, cliente_id)
         antes = {"status": c.status, "teste_ate": c.teste_ate, "plano_id": c.plano_id, "ciclo": c.ciclo,
-                 "inicio_contrato": c.inicio_contrato}
+                 "inicio_contrato": c.inicio_contrato, "mensalidade_pelo_faturamento": c.mensalidade_pelo_faturamento}
         c.tipo, c.banco = "escritorio", banco
         c.status = "teste" if dias_teste else "ativo"
         c.teste_ate = date.today() + timedelta(days=dias_teste) if dias_teste else None
@@ -476,7 +491,8 @@ def registrar_principal_se_faltar() -> str | None:
         if t is None:
             return None
         slug, nome = t.slug, t.nome
-    registrar(slug, nome, banco=None, robos=list(planos_robos()))  # o principal (CFME) já usa os robôs dele
+    # o principal (CFME) já usa os robôs dele e, como já existia, fica com todos os recursos até a MayaCorp ajustar
+    registrar(slug, nome, banco=None, robos=list(planos_robos()), recursos_todos=True)
     sincronizar_todos(slug)
     return slug
 

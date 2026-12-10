@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth";
 import { api, baixar } from "@/lib/api";
 import { useUsaContrato } from "@/lib/contrato";
+import { useRecurso } from "@/lib/recursos";
 import type { CampoOut } from "@/lib/faturamento";
 import { cn } from "@/lib/utils";
 
@@ -68,6 +69,7 @@ export function CasosDoCliente({
   const usaContrato = useUsaContrato();
   const qc = useQueryClient();
   const { isAdmin, administrador } = useAuth();
+  const temRelatorios = useRecurso("relatorios");
   const admin = isAdmin || administrador; // criar campo é de administrador (o backend confere)
   const areas = useAreas();
   const gerais = useCampos();
@@ -189,7 +191,8 @@ export function CasosDoCliente({
     `/relatorios/${id}?cliente=${encodeURIComponent(nomeCliente)}`;
   return (
     <div className="space-y-5">
-      {/* ---------------- relatórios já filtrados por este cliente */}
+      {/* ---------------- relatórios já filtrados por este cliente (só com o recurso Relatórios no plano) */}
+      {temRelatorios && (
       <nav
         aria-label="Relatórios deste cliente"
         className="flex flex-wrap items-center gap-2 text-sm"
@@ -213,6 +216,7 @@ export function CasosDoCliente({
           </Link>
         ))}
       </nav>
+      )}
       {/* ---------------- importar casos por planilha */}
       <section className="relative overflow-hidden rounded-2xl border bg-gradient-to-br from-brand/10 via-card to-success/8 p-4">
         <div className="pointer-events-none absolute -top-10 -right-6 size-32 rounded-full bg-brand/15 blur-2xl" />

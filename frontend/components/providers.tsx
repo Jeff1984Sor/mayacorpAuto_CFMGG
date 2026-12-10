@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth";
 import { BrandProvider } from "@/lib/brand";
+import { recursoForaDoPlano } from "@/lib/recursos";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(
@@ -25,6 +26,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           onError: (e, q) => {
             if (q.meta?.silencioso) return;
             if (e instanceof ApiError && e.status === 401) return;
+            if (recursoForaDoPlano(e) !== null) return; // o shell mostra "Recurso não incluído no seu plano"
             toast.error(e.message);
           },
         }),

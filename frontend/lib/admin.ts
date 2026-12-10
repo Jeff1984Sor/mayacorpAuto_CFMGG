@@ -81,6 +81,8 @@ export interface ClienteNovoIn extends ComercialIn {
   admin_email: string;
   dias_teste: number | null;
   dominios: string[];
+  /** preço negociado: a mensalidade do plano nunca é gerada (nem a 1ª); cobra a regra recorrente do Faturamento */
+  mensalidade_pelo_faturamento?: boolean;
 }
 
 /** Cliente novo sem acesso ao sistema: o cadastro completo (para cobrar e emitir a nota) e a observação interna. */
@@ -110,6 +112,19 @@ export interface DarAcessoIn {
   inicio_contrato: string | null;
   dias_teste: number | null;
   dominios: string[];
+  mensalidade_pelo_faturamento?: boolean;
+}
+
+/**
+ * Mensalidade cobrada pelo Faturamento: o preço exibido é a soma das regras recorrentes ativas do cliente no
+ * Faturamento do admin ("R$ 1.500,00/mês · cobrado pelo Faturamento"), nunca o preço de tabela do plano.
+ */
+export interface CobrancaFaturamento {
+  texto: string;
+  /** null quando não há regra ou quando há periodicidades diferentes (o texto mostra cada uma) */
+  valor: Decimal | null;
+  periodo: string | null;
+  regras: number;
 }
 
 export interface ClienteSaaS extends FichaIn {
@@ -127,8 +142,11 @@ export interface ClienteSaaS extends FichaIn {
   status_rotulo: string;
   criado_em: string;
   plano: PlanoOut | null;
+  /** preço de tabela do plano; null na mensalidade cobrada pelo Faturamento */
   valor: Decimal | null;
   valor_com_desconto: Decimal | null;
+  mensalidade_pelo_faturamento: boolean;
+  cobranca_faturamento: CobrancaFaturamento | null;
   desconto_percentual: Decimal;
   indicacoes_ativas: number;
   indicado_por: { id: number; nome: string } | null;
@@ -310,13 +328,19 @@ export interface MeuPlano {
   teste_ate: string | null;
   ciclo: "mensal" | "anual";
   plano: PlanoOut | null;
+  /** preço do plano; null na mensalidade cobrada pelo Faturamento (aí vale `cobranca_faturamento`) */
   valor: Decimal | null;
   forma_pagamento: "link" | "cartao";
   assinatura_status: string | null;
+  /** preço combinado com a MayaCorp: sem preço de tabela, troca de plano nem cartão (a lista de planos vem vazia) */
+  mensalidade_pelo_faturamento?: boolean;
+  cobranca_faturamento?: CobrancaFaturamento | null;
   pode_alterar: boolean;
   uso: UsoCliente;
   planos: PlanoOut[];
   recursos: Rotulo[];
+  /** o que vale de fato para o escritório (plano + exceções da ficha); null = todos */
+  recursos_liberados?: string[] | null;
   em_aberto: Cobranca[];
   pagas: Cobranca[];
 }

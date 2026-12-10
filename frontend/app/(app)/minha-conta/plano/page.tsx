@@ -143,6 +143,9 @@ export default function MeuPlanoPage() {
                   </Pill>
                 )}
               </p>
+              {m.mensalidade_pelo_faturamento && m.cobranca_faturamento && (
+                <p className="text-lg">{m.cobranca_faturamento.texto}</p>
+              )}
               {m.valor && (
                 <p className="font-mono text-lg">
                   {moeda(m.valor)}{" "}
@@ -153,10 +156,30 @@ export default function MeuPlanoPage() {
               )}
               <p className="text-sm text-muted-foreground">
                 Pagamento:{" "}
-                {m.forma_pagamento === "cartao"
+                {m.mensalidade_pelo_faturamento
+                  ? "por fatura da MayaCorp, com a nota fiscal"
+                  : m.forma_pagamento === "cartao"
                   ? `cartão recorrente (${ROTULO_ASSINATURA[m.assinatura_status ?? ""] ?? "não cadastrado"})`
                   : "link do Mercado Pago por e-mail (Pix, cartão ou boleto)"}
               </p>
+              {m.recursos_liberados !== undefined && (
+                <div className="space-y-1.5">
+                  <p className="text-sm text-muted-foreground">Recursos liberados para o escritório</p>
+                  {m.recursos_liberados === null ? (
+                    <p className="text-sm">Todos os recursos do MayaJus.</p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-1.5">
+                      {m.recursos
+                        .filter((r) => m.recursos_liberados?.includes(r.chave))
+                        .map((r) => (
+                          <li key={r.chave} className="rounded-full border px-2.5 py-0.5 text-xs">
+                            {r.rotulo}
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               {m.pode_alterar &&
                 m.ciclo === "mensal" &&
                 m.plano &&
@@ -221,6 +244,7 @@ export default function MeuPlanoPage() {
             </div>
           )}
 
+          {m.planos.length > 0 && (
           <div>
             <p className="mb-3 font-medium">Planos</p>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -282,6 +306,7 @@ export default function MeuPlanoPage() {
               </p>
             )}
           </div>
+          )}
 
           {m.pagas.length > 0 && (
             <div className="card-surface divide-y">

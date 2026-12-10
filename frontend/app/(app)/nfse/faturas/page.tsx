@@ -30,6 +30,7 @@ import { api } from "@/lib/api";
 import { useUsaContrato } from "@/lib/contrato";
 import { salvarNaRede } from "@/lib/salvar-na-rede";
 import { useAuth } from "@/lib/auth";
+import { useRecurso } from "@/lib/recursos";
 import { data, documento, moeda, numero, toNum } from "@/lib/format";
 import type { FaturaOut, ResumoFaturas, SituacaoFatura } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -50,6 +51,7 @@ export default function FaturasPage() {
   const zip = useZipFaturas();
   const emitir = useEmitirNfse();
   const { pode } = useAuth();
+  const temBoletos = useRecurso("boletos"); // Boletos no plano do escritório
   const podeEmitir = pode("nfse_emissao.emitir");
   const podeEmail = pode("nfse_notas.enviar_email");
   const tipo = ((lista.filtros.tipo as string | undefined) ?? "") as TipoDocumento;
@@ -335,7 +337,7 @@ export default function FaturasPage() {
                   <Wallet /> Dar baixa ({abertasSel.length})
                 </Button>
               )}
-              {pode("boletos.editar") && (
+              {temBoletos && pode("boletos.editar") && (
                 <GerarBoletosBotao faturaIds={[...sel]} onConcluido={() => setSel(new Set())} className="text-white hover:bg-white/10 hover:text-white" />
               )}
               <Button size="icon-sm" variant="ghost" className="text-white/70 hover:bg-white/10 hover:text-white" onClick={() => setSel(new Set())} aria-label="Limpar seleção">

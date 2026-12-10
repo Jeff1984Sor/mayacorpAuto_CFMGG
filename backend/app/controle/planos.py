@@ -25,6 +25,21 @@ RECURSOS: dict[str, str] = {
     "crm": "Comercial (CRM): prospects, funil de oportunidades, atividades, propostas de honorários e indicadores",
 }
 
+# o núcleo do MayaJus: sempre liberado, em qualquer plano (nunca bloqueado no servidor)
+RECURSOS_BASE: tuple[str, ...] = ("gestao", "partes")
+
+
+def efetivos(c) -> list[str] | None:
+    """Recursos que o escritório usa de verdade: os do plano ∪ liberados na ficha − retirados na ficha, mais os da
+    base. None = tudo (o admin da MayaCorp, ou a ficha com "Liberar todos os recursos"). O mapa recurso → rotas
+    está em core/permissoes.py (`recurso_da_rota`)."""
+    if c.tipo == "mayacorp" or c.recursos_todos:
+        return None
+    do_plano = set(c.plano.recursos or []) if c.plano else set()
+    ligados = (do_plano | set(c.recursos_extras or [])) - set(c.recursos_retirados or []) | set(RECURSOS_BASE)
+    return [k for k in RECURSOS if k in ligados]
+
+
 # robôs feitos sob medida, liberados cliente a cliente na ficha do admin (Clientes › Ficha › Robôs liberados)
 ROBOS: dict[str, str] = {
     "nfse_lote": "Emissor de NFS-e em lote (arquivo da Lello)",

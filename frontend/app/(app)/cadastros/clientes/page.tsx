@@ -49,6 +49,7 @@ import { TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { usePaginado } from "@/hooks/use-paginado";
 import { api, baixar } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useRecurso } from "@/lib/recursos";
 import { data, documento, moeda, numero } from "@/lib/format";
 import type { NfseOut, Pagina, TomadorOut } from "@/lib/types";
 
@@ -94,6 +95,8 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
   const usaContrato = useUsaContrato();
   const qc = useQueryClient();
   const { pode } = useAuth();
+  const temCrm = useRecurso("crm"); // Comercial no plano: aba Oportunidades e prospect com o mesmo documento
+  const verOportunidades = temCrm && pode("crm_oportunidades.ver");
   const podeEditar = pode("clientes.editar");
   const cad = useCadastroCliente({ cliente, ativo: open, podeEditar });
   // CPF/CNPJ de um prospect do Comercial: nunca duplica; oferece converter o prospect em cliente
@@ -114,7 +117,7 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
 
   const salvar = useMutation({
     mutationFn: async (body: CorpoCadastro) => {
-      if (!cliente && body.cpf_cnpj) {
+      if (!cliente && body.cpf_cnpj && temCrm) {
         const p = await api.get<{ id: number; nome: string } | null>("/nfse/tomadores/prospect-do-documento", { doc: body.cpf_cnpj });
         if (p) {
           setProspect({ ...p, body });
@@ -152,7 +155,7 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
             {cliente && pode("contratos.ver") && <TabsTrigger value="contratos">{usaContrato ? "Contratos" : "Cobrança"}</TabsTrigger>}
             {cliente && pode("contratos.ver") && <TabsTrigger value="casos">Casos</TabsTrigger>}
             {cliente && <TabsTrigger value="historico">Histórico</TabsTrigger>}
-            {cliente && pode("crm_oportunidades.ver") && <TabsTrigger value="oportunidades">Oportunidades</TabsTrigger>}
+            {cliente && verOportunidades && <TabsTrigger value="oportunidades">Oportunidades</TabsTrigger>}
           </>
         }
       >
@@ -167,7 +170,7 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
             <TabsContent value="historico">
               <Historico id={cliente.id} />
             </TabsContent>
-            {pode("crm_oportunidades.ver") && (
+            {verOportunidades && (
               <TabsContent value="oportunidades">
                 <OportunidadesDoCliente tomadorId={cliente.id} nome={cliente.nome} />
               </TabsContent>
@@ -202,6 +205,7 @@ interface Dependencias {
 
 export default function ClientesPage() {
   const { pode } = useAuth();
+  const temRelatorios = useRecurso("relatorios");
   const usaContrato = useUsaContrato();
   const podeEditar = pode("clientes.editar");
   const qc = useQueryClient();
@@ -283,9 +287,11 @@ export default function ClientesPage() {
         migalhas={[{ label: "Cadastros", href: "/cadastros" }, { label: "Clientes" }]}
         acoes={
           <>
-            <Button variant="outline" render={<Link href="/relatorios#clientes" />}>
-              <ChartPie /> Relatórios
-            </Button>
+            {temRelatorios && (
+              <Button variant="outline" render={<Link href="/relatorios#clientes" />}>
+                <ChartPie /> Relatórios
+              </Button>
+            )}
             <Button variant="outline" onClick={() => exportar.mutate()} disabled={exportar.isPending}>
               <Download /> Exportar
             </Button>

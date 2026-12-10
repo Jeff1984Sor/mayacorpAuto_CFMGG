@@ -5,7 +5,8 @@
   várias vezes por dia; o worker chama a cada 10 minutos.
 - `uma_vez_por_dia`: férias/benefícios/onboarding, ponto/desempenho/recrutamento e treinamentos. Essas mandam
   lembretes sem marcar "já enviado", então rodam uma vez por dia por escritório (o worker guarda o dia), a partir das 8h.
-Um módulo com erro não impede os outros (cada um em sua sessão).
+Um módulo com erro não impede os outros (cada um em sua sessão). Módulo fora do plano do escritório não roda
+(`tenancy.tem_recurso`; um banco só e o admin da MayaCorp têm tudo).
 """
 
 import logging
@@ -13,6 +14,7 @@ from collections.abc import Callable
 
 from sqlalchemy import select
 
+from app.core import tenancy
 from app.core.db import SessionLocal
 from app.core.models import Tenant
 
@@ -36,7 +38,8 @@ def _rodar(nome: str, fn: Callable) -> None:
 def a_cada_ciclo() -> None:
     from app.modules.rh import rotina as rh
 
-    _rodar("e-mails agendados e avisos", rh.rotina_diaria)
+    if tenancy.tem_recurso("rh"):
+        _rodar("e-mails agendados e avisos", rh.rotina_diaria)
 
 
 def uma_vez_por_dia() -> None:
@@ -44,6 +47,9 @@ def uma_vez_por_dia() -> None:
     from app.modules.rh_ponto import rotina as ponto
     from app.modules.rh_treinamentos import rotina as treinamentos
 
-    _rodar("férias, benefícios e onboarding", ausencias.rotina_diaria)
-    _rodar("ponto, desempenho e recrutamento", ponto.rotina_diaria)
-    _rodar("treinamentos", treinamentos.rotina_diaria)
+    if tenancy.tem_recurso("rh_ferias"):
+        _rodar("férias, benefícios e onboarding", ausencias.rotina_diaria)
+    if tenancy.tem_recurso("rh_ponto") or tenancy.tem_recurso("rh_talentos"):  # a rotina leva ponto, desempenho e recrutamento
+        _rodar("ponto, desempenho e recrutamento", ponto.rotina_diaria)
+    if tenancy.tem_recurso("rh_talentos"):
+        _rodar("treinamentos", treinamentos.rotina_diaria)

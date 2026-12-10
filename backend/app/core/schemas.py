@@ -56,6 +56,8 @@ class UsuarioMe(Schema):
     permissoes: list[str] = []
     painel_mayacorp: bool = False  # admin MayaCorp: mostra o menu MayaCorp (clientes, planos, contratos)
     robos: list[str] | None = None  # robôs liberados (None = todos: instalação de um banco só)
+    # recursos do plano liberados para o escritório (None = todos: banco único, admin MayaCorp ou "liberar todos")
+    recursos: list[str] | None = None
     endereco_painel: str | None = None  # usuário da MayaCorp: o admin só abre neste domínio
 
 

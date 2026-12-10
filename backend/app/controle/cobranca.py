@@ -9,6 +9,9 @@
 - Recorrente: HISTÓRICO. Serviço cobrado todo período hoje é regra de cobrança do faturamento, no banco do admin
   (app/controle/faturamento_admin.py); as cobranças "recorrente" que já existem seguem a régua e a baixa.
 - Cliente sem acesso ao sistema (tipo "externo"): sem plano, sem mensalidade, sem cartão recorrente; só avulsas.
+- Mensalidade cobrada pelo Faturamento (`Cliente.mensalidade_pelo_faturamento`, preço negociado fora da tabela): o
+  plano nunca gera cobrança (nem a 1ª, nem a do dia 1, nem excedentes, nem cartão recorrente); quem cobra é a regra
+  recorrente do Faturamento do admin (faturamento_admin.valor_pelo_faturamento). Avulsas continuam valendo.
 - Régua: e-mails nos dias da régua (ex.: 3 dias antes, no dia, 3 e 10 dias depois). Atraso só gera aviso; a
   suspensão é sempre manual, no admin.
 """
@@ -112,14 +115,22 @@ def uso(c: Cliente, ano: int, mes: int) -> dict:
     exc_u = max(0, usuarios - p.usuarios) if p and p.usuarios else 0
     exc_n = max(0, notas - p.notas_mes) if p and p.notas_mes is not None else 0
     extra = (exc_u * p.preco_usuario_adicional + exc_n * p.preco_nota_excedente) if p else Decimal(0)
+    if pelo_faturamento(c):  # preço negociado: excedente do plano não é cobrado (só a regra do Faturamento)
+        extra = Decimal(0)
     return {"mes": f"{ano:04d}-{mes:02d}", "usuarios": usuarios, "limite_usuarios": p.usuarios if p else None,
             "notas_mes": notas, "limite_notas": p.notas_mes if p else None, "usuarios_excedentes": exc_u,
             "notas_excedentes": exc_n, "valor_excedente": extra}
 
 
+def pelo_faturamento(c: Cliente) -> bool:
+    """Mensalidade cobrada pelo Faturamento: o plano não gera cobrança nem mostra preço."""
+    return bool(c.mensalidade_pelo_faturamento)
+
+
 def valor_do_plano(db, c: Cliente) -> Decimal | None:
-    """Mensalidade (ou anuidade) já com o desconto por indicação."""
-    if not c.plano:
+    """Mensalidade (ou anuidade) já com o desconto por indicação. None quando o cliente é cobrado pelo Faturamento:
+    o preço de tabela não vale para ele (o valor é o das regras recorrentes; ver faturamento_admin)."""
+    if not c.plano or pelo_faturamento(c):
         return None
     bruto = c.plano.preco_anual if c.ciclo == "anual" else c.plano.preco_mensal
     _, pct = indicacao.desconto(db, c)
@@ -163,7 +174,7 @@ def _vencimento(cfg: ConfigCobranca, ano: int, mes: int) -> date:
 def gerar_mensalidade(db, c: Cliente, ano: int, mes: int) -> Cobranca | None:
     """Idempotente: uma mensalidade por cliente e mês. None quando não há nada a cobrar."""
     comp = f"{ano:04d}-{mes:02d}"
-    if c.tipo != "escritorio":  # mensalidade é do plano: só de quem usa o MayaJus
+    if c.tipo != "escritorio" or pelo_faturamento(c):  # mensalidade é do plano: só de quem usa o MayaJus e paga por ele
         return None
     if db.scalar(select(Cobranca.id).where(Cobranca.cliente_id == c.id, Cobranca.tipo == "mensalidade",
                                            Cobranca.competencia == comp)):
@@ -183,7 +194,7 @@ def gerar_mensalidade(db, c: Cliente, ano: int, mes: int) -> Cobranca | None:
 def primeira_cobranca(db, c: Cliente) -> Cobranca | None:
     """Cliente novo: a 1ª mensalidade (ou anuidade) já nasce. Com teste grátis, vence no fim do teste (a régua avisa
     antes); sem teste, vence em 3 dias. As mensalidades seguintes saem pela rotina de todo mês."""
-    if not c.plano or c.tipo != "escritorio":
+    if not c.plano or c.tipo != "escritorio" or pelo_faturamento(c):
         return None
     venc = c.teste_ate or date.today() + timedelta(days=3)
     comp = f"{venc:%Y-%m}"
@@ -232,6 +243,9 @@ def assinar_cartao(db, c: Cliente) -> str:
     """Link para o cliente cadastrar o cartão: o Mercado Pago passa a debitar a mensalidade todo mês."""
     if c.tipo != "escritorio":
         raise RegraCobranca("O cartão recorrente é da mensalidade do plano. Este cliente paga pelo link de cada cobrança.")
+    if pelo_faturamento(c):
+        raise RegraCobranca("A mensalidade deste escritório é cobrada pelo Faturamento da MayaCorp (fatura), não pelo "
+                            "cartão recorrente do plano.")
     if not c.plano:
         raise RegraCobranca("Defina o plano do cliente antes de criar a assinatura.")
     if c.ciclo == "anual":
@@ -258,6 +272,8 @@ def assinar_cartao(db, c: Cliente) -> str:
 
 def plano_mudou(db, c: Cliente) -> None:
     """Upgrade/downgrade: a assinatura no cartão passa a debitar o valor novo a partir do próximo mês."""
+    if pelo_faturamento(c):  # sem assinatura do plano (ligar a opção cancela o cartão)
+        return
     if c.forma_pagamento == "cartao" and c.mp_assinatura_id and c.mp_assinatura_status == "authorized":
         mp(config(db)).alterar_assinatura(c.mp_assinatura_id, valor=valor_do_plano(db, c))
 
@@ -413,7 +429,8 @@ def rotina_diaria(hoje: date | None = None) -> dict:
         if not cfg.mp_token_cifrado:
             return feitos
         if cfg.gerar_automatico:
-            for c in db.scalars(select(Cliente).where(Cliente.tipo == "escritorio", Cliente.status.in_(COBRAVEIS))):
+            for c in db.scalars(select(Cliente).where(Cliente.tipo == "escritorio", Cliente.status.in_(COBRAVEIS),
+                                                      Cliente.mensalidade_pelo_faturamento.is_(False))):
                 try:
                     cob = gerar_mensalidade(db, c, hoje.year, hoje.month)
                     db.commit()

@@ -42,7 +42,9 @@ def _doc(d: str | None) -> str:
     return formatar_documento(d) if d else ""
 
 
-def valores(c: Cliente) -> dict[str, str]:
+def valores(c: Cliente, preco: dict | None = None) -> dict[str, str]:
+    """`preco` = valor das regras recorrentes do Faturamento (faturamento_admin.valor_pelo_faturamento), quando a
+    mensalidade do cliente é cobrada por lá: os valores do contrato saem dele, nunca da tabela do plano."""
     from sqlalchemy.orm import object_session
 
     from app.controle import indicacao
@@ -64,12 +66,19 @@ def valores(c: Cliente) -> dict[str, str]:
         "usuario_adicional": _brl(p.preco_usuario_adicional if p else None),
         "data_inicio": f"{c.inicio_contrato:%d/%m/%Y}" if c.inicio_contrato else "",
         "data_hoje": f"{date.today():%d/%m/%Y}",
-    }
+    } | (_negociado(preco) if preco is not None else {})
 
 
-def preencher(corpo: str, c: Cliente) -> tuple[str, list[str]]:
+def _negociado(preco: dict) -> dict[str, str]:
+    v = _brl(preco.get("valor"))
+    periodo = preco.get("periodo")
+    return {"valor": v, "valor_com_desconto": v, "desconto_indicacao": "0",
+            "valor_mensal": v if periodo == "/mês" else "", "valor_anual": v if periodo == "/ano" else ""}
+
+
+def preencher(corpo: str, c: Cliente, preco: dict | None = None) -> tuple[str, list[str]]:
     """Texto final e as variáveis que ficaram sem valor (para o admin conferir antes de enviar)."""
-    vals = valores(c)
+    vals = valores(c, preco)
     vazias: list[str] = []
 
     def troca(m: re.Match) -> str:

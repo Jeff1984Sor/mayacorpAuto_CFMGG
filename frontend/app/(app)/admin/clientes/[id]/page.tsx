@@ -37,6 +37,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AbaCobrancas } from "@/components/admin/cobranca";
 import { AbaIA } from "@/components/admin/ia-liberacao";
+import { PrecoFaturamento } from "@/components/admin/mensalidade-faturamento";
+import { AbaRecursos } from "@/components/admin/recursos";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -85,7 +87,7 @@ export default function FichaClientePage() {
     : ROTULO_STATUS;
   const abas = externo
     ? ["dados", "contratos", "cobrancas"]
-    : ["uso", "dados", "usuarios", "dominios", "contratos", "cobrancas", "ia"];
+    : ["uso", "dados", "usuarios", "dominios", "recursos", "contratos", "cobrancas", "ia"];
   const abaInicial = abaPedida && abas.includes(abaPedida) ? abaPedida : abas[0];
 
   return (
@@ -121,7 +123,11 @@ export default function FichaClientePage() {
               </p>
             ) : (
             <p className="mt-2 text-sm">
-              {cli.plano ? (
+              {cli.plano && cli.mensalidade_pelo_faturamento ? (
+                <>
+                  Plano <b>{cli.plano.nome}</b> · <PrecoFaturamento cli={cli} />
+                </>
+              ) : cli.plano ? (
                 <>
                   Plano <b>{cli.plano.nome}</b> ({cli.ciclo}) ·{" "}
                   {moeda(cli.valor_com_desconto ?? cli.valor)}
@@ -212,6 +218,7 @@ export default function FichaClientePage() {
               <TabsTrigger value="dados">Dados</TabsTrigger>
               <TabsTrigger value="usuarios">Usuários</TabsTrigger>
               <TabsTrigger value="dominios">Domínios</TabsTrigger>
+              <TabsTrigger value="recursos">Recursos</TabsTrigger>
             </>
           )}
           <TabsTrigger value="contratos">Contratos</TabsTrigger>
@@ -232,6 +239,9 @@ export default function FichaClientePage() {
             </TabsContent>
             <TabsContent value="dominios">
               <AbaDominios cli={cli} />
+            </TabsContent>
+            <TabsContent value="recursos">
+              <AbaRecursos cid={cli.id} />
             </TabsContent>
           </>
         )}
