@@ -17,7 +17,7 @@ from app.modules.faturamento import routes as fat_routes
 from app.modules.faturamento.models import Caso, Contrato, Despesa, TipoDespesa
 from app.modules.faturamento.schemas import DespesaContaOut
 from app.modules.financas import planilhas
-from app.modules.financas.models import ContaBancaria
+from app.modules.financas.models import CategoriaFinanceira, ContaBancaria, Subcategoria
 from app.modules.financas.routes import _xlsx
 from app.modules.rpa_nfse.models import Tomador
 
@@ -45,6 +45,9 @@ class ReembolsoOut(BaseModel):
     faturado: bool
     fatura_codigo: str | None
     conta_pagar: DespesaContaOut | None
+    categoria_id: int | None = None  # categoria do Financeiro da conta (vazia = "Reembolso de despesas")
+    subcategoria_id: int | None = None
+    categoria_nome: str | None = None  # "Categoria › Subcategoria"
     pode_aprovar: bool = False  # pendente e o usuário é administrador
     acima_limite: bool = False  # alerta: passa do limite por pedido (Configurações › Faturamento › Reembolsos)
 
@@ -78,6 +81,8 @@ class PedidoIn(BaseModel):
     tipo: TipoDespesa = TipoDespesa.outros
     descricao: str = Field(min_length=2, max_length=300)
     valor: Decimal = Field(gt=0)
+    fin_categoria_id: int | None = None
+    fin_subcategoria_id: int | None = None
 
 
 class IdsIn(BaseModel):
@@ -105,6 +110,7 @@ class LoteOut(BaseModel):
 
 class ConfigReembolsoIO(BaseModel):
     exige_comprovante: bool = True
+    exige_aprovacao: bool = True  # desligado = sem aprovador: o pedido é aprovado sozinho
     limite: Decimal | None = Field(default=None, ge=0)  # só alerta na tela (quem aprova é sempre o administrador)
 
 
@@ -130,7 +136,16 @@ def _out(ctx, d: Despesa, nomes: dict[int, str]) -> ReembolsoOut:
         fatura_codigo=fat_routes._fatura_codigo(ctx, d.fatura_item_id),
         conta_pagar=DespesaContaOut(id=conta.id, status=conta.status, valor=conta.valor, data_vencimento=conta.data_vencimento,
                                     data_pagamento=conta.data_pagamento) if conta else None,
+        categoria_id=d.fin_categoria_id, subcategoria_id=d.fin_subcategoria_id, categoria_nome=_nome_categoria(ctx, d),
         pode_aprovar=sit == "pendente" and ctx.usuario.administrador, acima_limite=limite is not None and d.valor > limite)
+
+
+def _nome_categoria(ctx, d: Despesa) -> str | None:
+    cat = ctx.db.get(CategoriaFinanceira, d.fin_categoria_id) if d.fin_categoria_id else None
+    if not cat:
+        return None
+    sub = ctx.db.get(Subcategoria, d.fin_subcategoria_id) if d.fin_subcategoria_id else None
+    return cat.nome + (f" › {sub.nome}" if sub else "")
 
 
 def _nomes(ctx) -> dict[int, str]:
@@ -165,7 +180,9 @@ def _avisar_decisao(ctx, d: Despesa, texto: str) -> None:
 
 
 def avisar_novo(ctx, d: Despesa) -> None:
-    """Pedido novo: avisa quem pode aprovar."""
+    """Pedido novo: avisa quem pode aprovar (aprovado sozinho, sem aprovador, não avisa)."""
+    if d.reembolso_status != "pendente" or not reembolsos.config(ctx.db, ctx.tenant_id).reembolso_exige_aprovacao:
+        return
     u = ctx.db.get(Usuario, d.reembolso_usuario_id) if d.reembolso_usuario_id else None
     reembolsos.avisar(ctx.db, ctx.tenant_id, reembolsos.emails_aprovadores(ctx.db, ctx.tenant_id, d), "novo pedido para aprovar",
                       f"{u.nome if u else 'Um profissional'} pediu o reembolso de “{d.descricao}” (R$ {d.valor}, caso #{d.caso.numero}).\n"
@@ -175,22 +192,30 @@ def avisar_novo(ctx, d: Despesa) -> None:
 # ---------------------------------------------------------------- configuração
 @router.get("/reembolsos/regras")
 def regras(ctx: Ctx):
+    """As regras e as categorias de despesa do Financeiro que o pedido pode usar (qualquer usuário)."""
     cfg = reembolsos.config(ctx.db, ctx.tenant_id)
-    return {"exige_comprovante": cfg.reembolso_exige_comprovante, "limite": cfg.reembolso_limite}
+    return {"exige_comprovante": cfg.reembolso_exige_comprovante, "exige_aprovacao": cfg.reembolso_exige_aprovacao,
+            "limite": cfg.reembolso_limite,
+            "categorias": [{"id": c.id, "nome": c.nome, "subcategorias": [{"id": s_.id, "nome": s_.nome} for s_ in c.subcategorias if s_.ativo]}
+                           for c in reembolsos.categorias(ctx.db, ctx.tenant_id)],
+            "categoria_padrao_id": reembolsos.categoria(ctx.db, ctx.tenant_id).id}
 
 
 @router.get("/faturamento/config/reembolsos", response_model=ConfigReembolsoIO)
 def ler_config(ctx: Ctx):
     cfg = reembolsos.config(ctx.db, ctx.tenant_id)
-    return ConfigReembolsoIO(exige_comprovante=cfg.reembolso_exige_comprovante, limite=cfg.reembolso_limite)
+    return ConfigReembolsoIO(exige_comprovante=cfg.reembolso_exige_comprovante, exige_aprovacao=cfg.reembolso_exige_aprovacao,
+                             limite=cfg.reembolso_limite)
 
 
 @router.put("/faturamento/config/reembolsos", response_model=ConfigReembolsoIO)
 def salvar_config(dados: ConfigReembolsoIO, ctx: Admin):
     cfg = reembolsos.config(ctx.db, ctx.tenant_id)
     cfg.reembolso_exige_comprovante, cfg.reembolso_limite = dados.exige_comprovante, dados.limite
+    cfg.reembolso_exige_aprovacao = dados.exige_aprovacao
     ctx.auditar("faturamento.reembolso.config", "fat_config", ctx.tenant_id,
-                descricao=f"comprovante {'exigido' if dados.exige_comprovante else 'opcional'}, limite (alerta) {dados.limite}")
+                descricao=f"comprovante {'exigido' if dados.exige_comprovante else 'opcional'}, "
+                          f"{'com' if dados.exige_aprovacao else 'sem'} aprovador, limite (alerta) {dados.limite}")
     ctx.db.commit()
     return ler_config(ctx)
 
@@ -202,15 +227,30 @@ def pedir(dados: PedidoIn, ctx: Ctx):
     caso = ctx.db.get(Caso, dados.caso_id)
     if not caso or caso.tenant_id != ctx.tenant_id:
         raise HTTPException(404, "Caso não encontrado.")
+    try:
+        dados.fin_categoria_id, dados.fin_subcategoria_id = reembolsos.validar_categoria(
+            ctx.db, ctx.tenant_id, dados.fin_categoria_id, dados.fin_subcategoria_id)
+    except reembolsos.RegraReembolso as e:
+        raise HTTPException(400, str(e)) from e
     d = Despesa(tenant_id=ctx.tenant_id, caso_id=caso.id, lancado_por_id=ctx.usuario.id, reembolsavel=True,
                 **dados.model_dump(exclude={"caso_id"}))
     reembolsos.marcar_pedido(d, ctx.usuario.id)
     ctx.db.add(d)
     ctx.db.flush()
     ctx.auditar("faturamento.reembolso.pedir", "fat_despesa", d.id, descricao=f"{d.descricao}: {d.valor}")
+    try:
+        reembolsos.aprovar_sozinho(ctx, d)
+    except reembolsos.RegraReembolso as e:
+        raise HTTPException(400, str(e)) from e
     ctx.db.commit()
     avisar_novo(ctx, d)
     return _out(ctx, d, _nomes(ctx))
+
+
+@router.post("/reembolsos/ler-recibo")
+async def ler_recibo(ctx: Ctx, arquivo: UploadFile = File(...)):
+    """A IA lê o recibo e sugere data, tipo, descrição, valor, categoria e subcategoria (qualquer usuário; nada é salvo)."""
+    return {"campos": await fat_routes.ler_recibo(ctx, arquivo, reembolsos.categorias(ctx.db, ctx.tenant_id))}
 
 
 @router.get("/reembolsos/meus", response_model=list[ReembolsoOut])

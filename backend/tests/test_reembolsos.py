@@ -187,3 +187,48 @@ def test_fluxo_completo_dos_reembolsos(cliente):  # noqa: F811
     for x in _lista(c, h, cliente_id=cli["id"], situacao="aprovado")["itens"]:
         if x["conta_pagar"]:
             c.delete(f"{F}/contas-pagar/{x['conta_pagar']['id']}", headers=h)
+
+
+def test_categoria_do_pedido_e_reembolso_sem_aprovador(cliente):  # noqa: F811
+    c, h = cliente, _login(cliente)
+    _cli, _contrato, caso = _base(c, h, "ReembCat")
+    colab = _perfil(c, h, "Colaborador reembolso cat", ["timesheet.lancar"])
+    _ana, h_ana, _ = _usuario_com_perfil(c, h, "ana.reembcat@cfme.com.br", colab["id"])
+    op = c.get("/api/reembolsos/regras", headers=h_ana).json()  # qualquer usuário vê as categorias de despesa
+    assert "categorias" in op, op
+    assert op["categoria_padrao_id"] in {x["id"] for x in op["categorias"]}
+    cat = c.post(f"{F}/categorias", headers=h, json={"nome": "Viagens reemb", "tipo": "despesa", "grupo_dre": "administrativas"}).json()
+    sub = c.post(f"{F}/categorias/{cat['id']}/subcategorias", headers=h, json={"nome": "Uber"}).json()
+    receita = c.post(f"{F}/categorias", headers=h, json={"nome": "Receita reemb", "tipo": "receita"}).json()
+    base = {"caso_id": caso["id"], "data": HOJE, "tipo": "deslocamento", "descricao": "Uber fórum", "valor": "42.00"}
+
+    # categoria de receita ou subcategoria de outra categoria: recusado
+    assert c.post("/api/reembolsos/pedidos", headers=h_ana, json={**base, "fin_categoria_id": receita["id"]}).status_code == 400
+    outra = op["categoria_padrao_id"]
+    assert c.post("/api/reembolsos/pedidos", headers=h_ana, json={**base, "fin_categoria_id": outra,
+                                                                    "fin_subcategoria_id": sub["id"]}).status_code == 400
+
+    # a conta a pagar nasce na categoria/subcategoria do pedido
+    r = c.post("/api/reembolsos/pedidos", headers=h_ana, json={**base, "fin_subcategoria_id": sub["id"]})
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["categoria_id"] == cat["id"] and p["categoria_nome"] == "Viagens reemb › Uber"
+    c.post(f"/api/reembolsos/{p['id']}/comprovante", headers=h_ana, files={"arquivo": ("r.png", _png(), "image/png")})
+    assert c.post("/api/reembolsos/aprovar", headers=h, json={"ids": [p["id"]]}).status_code == 200
+    conta = c.get(f"{F}/contas-pagar/{_sit(c, h, p['id'])['conta_pagar']['id']}", headers=h).json()
+    assert conta["rateio"][0]["categoria_id"] == cat["id"] and conta["rateio"][0]["subcategoria_id"] == sub["id"]
+
+    # sem aprovador: com comprovante exigido, aprova sozinho quando o recibo chega
+    assert c.put("/api/faturamento/config/reembolsos", headers=h,
+                 json={"exige_comprovante": True, "exige_aprovacao": False, "limite": None}).status_code == 200
+    assert c.get("/api/reembolsos/regras", headers=h_ana).json()["exige_aprovacao"] is False
+    p2 = _pedir(c, h_ana, caso, "Táxi sem aprovador", "30.00", comprovante=False)
+    assert _sit(c, h, p2["id"])["situacao"] == "pendente"
+    c.post(f"/api/reembolsos/{p2['id']}/comprovante", headers=h_ana, files={"arquivo": ("r.png", _png(), "image/png")})
+    x = _sit(c, h, p2["id"])
+    assert x["situacao"] == "aprovado" and x["conta_pagar"] and x["decidido_por"] is None
+    # sem comprovante exigido: aprovado já ao pedir
+    c.put("/api/faturamento/config/reembolsos", headers=h, json={"exige_comprovante": False, "exige_aprovacao": False, "limite": None})
+    r = c.post("/api/reembolsos/pedidos", headers=h_ana, json={**base, "descricao": "Pedágio"})
+    assert r.status_code == 201 and r.json()["situacao"] == "aprovado" and r.json()["conta_pagar"]
+    c.put("/api/faturamento/config/reembolsos", headers=h, json={"exige_comprovante": True, "exige_aprovacao": True, "limite": None})

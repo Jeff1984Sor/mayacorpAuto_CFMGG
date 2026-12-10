@@ -40,6 +40,11 @@ export interface ReembolsoOut {
   faturado: boolean;
   fatura_codigo: string | null;
   conta_pagar: DespesaContaOut | null;
+  /** categoria do Financeiro da conta do reembolso (vazia = "Reembolso de despesas") */
+  categoria_id: number | null;
+  subcategoria_id: number | null;
+  /** "Categoria › Subcategoria" */
+  categoria_nome: string | null;
   /** pendente e o usuário é administrador (só administradores aprovam) */
   pode_aprovar: boolean;
   /** alerta: passa do limite por pedido */
@@ -66,7 +71,19 @@ export interface LoteReembolsoOut {
   falhas: string[];
 }
 
+export interface CategoriaReembolso {
+  id: number;
+  nome: string;
+  subcategorias: { id: number; nome: string }[];
+}
+
 export interface RegrasReembolso {
   exige_comprovante: boolean;
+  /** false = sem aprovador: o pedido é aprovado sozinho */
+  exige_aprovacao: boolean;
   limite: Decimal | null;
+  /** categorias de despesa do Financeiro que o pedido pode usar */
+  categorias: CategoriaReembolso[];
+  /** "Reembolso de despesas" (a usada quando o pedido não escolhe) */
+  categoria_padrao_id: number;
 }

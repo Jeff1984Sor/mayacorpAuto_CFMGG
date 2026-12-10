@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core import ordem as ordem_
 from app.core import tenancy
@@ -15,7 +16,7 @@ from app.core.deps import Admin, Ctx, Operador
 from app.core.models import Usuario
 from app.core.schemas import Mensagem
 from app.modules.faturamento import despesa_conta
-from app.modules.financas import impostos, planilhas, relatorios, service
+from app.modules.financas import importar_categorias, impostos, planilhas, relatorios, service
 from app.modules.financas.models import (
     CategoriaFinanceira,
     ContaBancaria,
@@ -392,6 +393,37 @@ def criar_categoria(dados: CategoriaIn, ctx: Operador):
     ctx.db.add(c)
     ctx.db.commit()
     return CategoriaOut.model_validate(c)
+
+
+@router.get("/categorias/modelo.xlsx")
+def modelo_categorias(ctx: Ctx):
+    return _xlsx(importar_categorias.modelo(), "modelo_categorias.xlsx")
+
+
+@router.post("/categorias/importar")
+async def importar_categorias_(ctx: Operador, arquivo: UploadFile = File(...), simular: bool = False):
+    """Traz categorias e subcategorias do sistema anterior (.xlsx ou .csv). Só acrescenta; `simular` mostra sem gravar.
+
+    Regras de leitura (colunas, plano de contas com código, tipo e grupo da DRE) em `importar_categorias`."""
+    conteudo = await arquivo.read()
+    try:
+        r = importar_categorias.importar(ctx.db, ctx.tenant_id, importar_categorias.ler_arquivo(conteudo, arquivo.filename or ""))
+    except importar_categorias.ArquivoInvalido as e:
+        ctx.db.rollback()
+        raise HTTPException(400, str(e)) from e
+    r["simulacao"] = simular
+    if simular:
+        ctx.db.rollback()
+        return r
+    ctx.auditar("financeiro.categoria.importar", "fin_categoria",
+                descricao=f"{arquivo.filename}: {r['categorias_novas']} categorias e {r['subcategorias_novas']} subcategorias novas, "
+                          f"{r['ja_existiam']} já existiam, {len(r['ignoradas'])} linhas ignoradas")
+    try:
+        ctx.db.commit()
+    except IntegrityError as e:
+        ctx.db.rollback()
+        raise HTTPException(409, "Outra pessoa alterou as categorias ao mesmo tempo. Importe de novo.") from e
+    return r
 
 
 @router.put("/categorias/{cid}", response_model=CategoriaOut)

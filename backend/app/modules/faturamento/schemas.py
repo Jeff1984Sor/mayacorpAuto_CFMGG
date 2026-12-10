@@ -656,6 +656,8 @@ class DespesaIn(BaseModel):
     atualizar_conta: bool = False  # na edição: leva valor/data/descrição para a conta a pagar em aberto
     reembolso: bool = False  # pedido de reembolso: o profissional pagou do próprio bolso (reembolsos.py)
     reembolso_usuario_id: int | None = None  # quem pagou (vazio = quem está lançando)
+    fin_categoria_id: int | None = None  # categoria do Financeiro da conta do reembolso (vazio = "Reembolso de despesas")
+    fin_subcategoria_id: int | None = None
 
 
 class DespesaContaOut(BaseModel):
@@ -703,6 +705,8 @@ class DespesaOut(Schema):
     reembolso_usuario_id: int | None = None
     reembolso_usuario_nome: str | None = None
     reembolso_motivo: str | None = None
+    fin_categoria_id: int | None = None
+    fin_subcategoria_id: int | None = None
 
 
 # ---------- itens a faturar

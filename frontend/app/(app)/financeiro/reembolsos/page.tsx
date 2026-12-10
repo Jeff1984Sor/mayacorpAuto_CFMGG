@@ -369,6 +369,7 @@ function Linha({
       </td>
       <td className="max-w-sm px-3 py-3">
         <p>{x.descricao}</p>
+        {x.categoria_nome && <p className="text-[11px] text-muted-foreground">{x.categoria_nome}</p>}
         {x.situacao === "recusado" && x.motivo && <p className="text-[11px] text-danger-ink">Motivo: {x.motivo}</p>}
         {x.faturado && <p className="text-[11px] text-muted-foreground">Na ND {x.fatura_codigo}</p>}
       </td>

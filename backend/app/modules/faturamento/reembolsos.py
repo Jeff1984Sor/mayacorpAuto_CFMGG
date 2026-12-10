@@ -4,7 +4,8 @@ A despesa continua indo para o faturamento do cliente (Itens a faturar → ND) c
 lado do profissional. Fluxo: pendente → aprovado | recusado (com motivo) | cancelado (pelo próprio, enquanto pendente).
 "Pago" não é gravado: é o aprovado cuja conta a pagar foi paga (reabrir/estornar a conta volta para aprovado sozinho).
 
-Aprovar cria a conta a pagar ao profissional (`funcionario_id`, categoria "Reembolso de despesas"), uma por despesa pelo
+Aprovar cria a conta a pagar ao profissional (`funcionario_id`, na categoria/subcategoria do pedido, `fin_categoria_id`;
+vazia = "Reembolso de despesas"; agrupada = um rateio por categoria), uma por despesa pelo
 mesmo caminho de "Encaminhar para Contas a pagar" (despesa_conta.encaminhar), ou uma só por profissional quando
 `agrupar` ("Reembolso de <nome> — <n> despesas"). Excluir a conta no Financeiro deixa o pedido aprovado sem conta: a
 tela de reembolsos gera de novo (`gerar_contas`).
@@ -27,7 +28,7 @@ from app.core.models import Usuario
 from app.modules.faturamento import despesa_conta
 from app.modules.faturamento.models import ConfigFaturamento, Despesa
 from app.modules.financas import service as fin
-from app.modules.financas.models import ContaPagar, GrupoDre, TipoCategoria
+from app.modules.financas.models import CategoriaFinanceira, ContaPagar, GrupoDre, Subcategoria, TipoCategoria
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +56,31 @@ def categoria(db: Session, tenant_id: int):
     if cat.grupo_dre is None:
         cat.grupo_dre = GrupoDre.custos  # custo do caso que o cliente reembolsa na ND
     return cat
+
+
+def categorias(db: Session, tenant_id: int) -> list[CategoriaFinanceira]:
+    """As categorias de despesa ativas (com as subcategorias) que o pedido pode usar."""
+    fin.garantir_categorias_padrao(db, tenant_id)
+    categoria(db, tenant_id)
+    return list(db.scalars(select(CategoriaFinanceira).where(
+        CategoriaFinanceira.tenant_id == tenant_id, CategoriaFinanceira.tipo == TipoCategoria.despesa,
+        CategoriaFinanceira.ativo).order_by(CategoriaFinanceira.nome)))
+
+
+def validar_categoria(db: Session, tenant_id: int, cat_id: int | None, sub_id: int | None) -> tuple[int | None, int | None]:
+    """Confere a categoria (de despesa, do escritório) e a subcategoria (da categoria). Só a subcategoria = a dela."""
+    sub = db.get(Subcategoria, sub_id) if sub_id else None
+    if sub_id and not sub:
+        raise RegraReembolso("Subcategoria não encontrada.")
+    if sub and not cat_id:
+        cat_id = sub.categoria_id
+    if cat_id:
+        cat = db.get(CategoriaFinanceira, cat_id)
+        if not cat or cat.tenant_id != tenant_id or cat.tipo != TipoCategoria.despesa:
+            raise RegraReembolso("Escolha uma categoria de despesa do Financeiro.")
+        if sub and sub.categoria_id != cat.id:
+            raise RegraReembolso("A subcategoria não pertence à categoria escolhida.")
+    return cat_id, sub_id
 
 
 def situacao(db: Session, d: Despesa) -> str | None:
@@ -110,6 +136,23 @@ def aprovar(db: Session, tenant_id: int, usuario: Usuario, despesas: list[Despes
     return gerar_contas(db, tenant_id, usuario, despesas, agrupar)
 
 
+def aprovar_sozinho(ctx, d: Despesa) -> bool:
+    """Sem aprovador (Configurações › Faturamento › Reembolsos): o pedido pendente é aprovado sozinho e a conta a pagar
+    nasce na hora; com comprovante exigido, só quando ele chega (o upload chama de novo). True = aprovou."""
+    cfg = config(ctx.db, ctx.tenant_id)
+    if cfg.reembolso_exige_aprovacao or d.reembolso_status != "pendente":
+        return False
+    if cfg.reembolso_exige_comprovante and not d.comprovante_path:
+        return False
+    d.reembolso_status, d.reembolso_motivo = "aprovado", None
+    d.reembolso_decidido_por_id, d.reembolso_decidido_em = None, agora()
+    ctx.db.flush()
+    gerar_contas(ctx.db, ctx.tenant_id, ctx.usuario, [d], agrupar=False)
+    ctx.auditar("faturamento.reembolso.aprovar", "fat_despesa", d.id,
+                descricao=f"{d.descricao}: {d.valor} (aprovado sozinho: reembolso sem aprovador nas Configurações)")
+    return True
+
+
 def recusar(db: Session, usuario: Usuario, d: Despesa, motivo: str) -> None:
     if not (motivo or "").strip():
         raise RegraReembolso("Informe o motivo da recusa.")
@@ -132,18 +175,22 @@ def gerar_contas(db: Session, tenant_id: int, usuario: Usuario, despesas: list[D
             for d in lista:
                 try:
                     contas.append(despesa_conta.encaminhar(db, tenant_id, usuario, d, {
-                        "funcionario_id": uid, "categoria_id": cat.id, "data_vencimento": date.today()}, de_reembolso=True))
+                        "funcionario_id": uid, "categoria_id": d.fin_categoria_id or cat.id,
+                        "subcategoria_id": d.fin_subcategoria_id if d.fin_categoria_id else None,
+                        "data_vencimento": date.today()}, de_reembolso=True))
                 except despesa_conta.DespesaConta as e:
                     raise RegraReembolso(str(e)) from e
             continue
         nome = (db.get(Usuario, uid).nome if uid else "") or "profissional"
-        total = sum((d.valor for d in lista), Decimal(0))
+        rateio: dict[tuple[int, int | None], Decimal] = defaultdict(Decimal)  # um rateio por categoria/subcategoria
+        for d in lista:
+            rateio[(d.fin_categoria_id, d.fin_subcategoria_id) if d.fin_categoria_id else (cat.id, None)] += d.valor
         detalhe = "\n".join(f"{d.data:%d/%m/%Y} · Caso #{d.caso.numero} · {d.descricao} · R$ {d.valor}" for d in lista)
         try:
             conta = fin.criar_contas(db, tenant_id, usuario, {
                 "descricao": f"Reembolso de {nome} — {len(lista)} despesas"[:255], "funcionario_id": uid,
                 "data_vencimento": date.today(), "data_competencia": max(d.data for d in lista), "observacao": detalhe,
-            }, [{"categoria_id": cat.id, "subcategoria_id": None, "valor": total}])[0]
+            }, [{"categoria_id": c, "subcategoria_id": sc, "valor": v} for (c, sc), v in rateio.items()])[0]
         except fin.RegraFinanceiro as e:
             raise RegraReembolso(str(e)) from e
         for d in lista:

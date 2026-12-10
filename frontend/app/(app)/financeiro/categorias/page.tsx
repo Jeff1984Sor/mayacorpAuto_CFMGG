@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ChevronRight, FolderTree, ListChecks, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, FileSpreadsheet, FolderTree, ListChecks, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { useCategoriasFin } from "@/components/financeiro/comum";
+import { ImportarCategoriasDialog } from "@/components/financeiro/importar-categorias";
 import { SearchInput } from "@/components/mayacorp/data-table";
 import { EmptyState } from "@/components/mayacorp/empty-state";
 import { NativeSelect } from "@/components/mayacorp/form";
@@ -302,6 +303,7 @@ export default function CategoriasPage() {
   const q = useCategoriasFin();
   const [busca, setBusca] = useState("");
   const [selecao, setSelecao] = useState(false);
+  const [importar, setImportar] = useState(false);
   const [sel, setSel] = useState({ cats: new Set<number>(), subs: new Set<number>() });
   const termo = busca.trim().toLowerCase();
   const filtradas = useMemo(
@@ -357,6 +359,11 @@ export default function CategoriasPage() {
             >
               {selecao ? <X /> : <ListChecks />} {selecao ? "Cancelar seleção" : "Selecionar"}
             </Button>
+            {!selecao && (
+              <Button variant="outline" size="sm" onClick={() => setImportar(true)}>
+                <FileSpreadsheet /> Importar
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -379,6 +386,7 @@ export default function CategoriasPage() {
           {selecao && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Check className="size-3.5" /> Itens em uso são pulados na exclusão em lote; desative-os.</p>}
         </div>
       )}
+      <ImportarCategoriasDialog open={importar} onOpenChange={setImportar} />
     </div>
   );
 }

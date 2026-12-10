@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 
 import { CamposEncaminhar, type ConfigEncaminhar, configVazia, encaminharParaApi, SeloContaPagar, usePodeEncaminhar } from "./despesa-conta-pagar";
 import { useProfissionais } from "./dialogos";
-import { SeloReembolso, useRegrasReembolso } from "@/components/reembolsos/comum";
+import { CategoriaReembolsoCampos, SeloReembolso, useRegrasReembolso } from "@/components/reembolsos/comum";
 
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const paraApi = (s: string) => String(toNum(s.replace(/\./g, "").replace(",", ".")));
@@ -34,14 +34,17 @@ interface CamposRecibo {
   descricao?: string;
   valor?: string;
   fornecedor?: string;
+  categoria_id?: number;
+  subcategoria_id?: number;
 }
 
 /** Lê o recibo com a IA. Devolve os campos, ou a mensagem de erro (IA desligada, arquivo ilegível…). */
-async function lerRecibo(f: File): Promise<{ campos: CamposRecibo } | { erro: string }> {
+async function lerRecibo(f: File, reembolso = false): Promise<{ campos: CamposRecibo } | { erro: string }> {
   const fd = new FormData();
   fd.append("arquivo", f);
   try {
-    return await api.post<{ campos: CamposRecibo }>("/faturamento/ia/ler-recibo", fd);
+    // no pedido de reembolso a IA sugere também a categoria/subcategoria do Financeiro
+    return await api.post<{ campos: CamposRecibo }>(reembolso ? "/reembolsos/ler-recibo" : "/faturamento/ia/ler-recibo", fd);
   } catch (e) {
     return { erro: e instanceof ApiError ? e.message : "Não foi possível ler o recibo." };
   }
@@ -86,6 +89,8 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
   // pedido de reembolso: liga/desliga e troca quem pagou só enquanto não foi decidido
   const [reembolso, setReembolso] = useState(false);
   const [quemPagou, setQuemPagou] = useState<number | null>(null);
+  const [cat, setCat] = useState<{ categoria: number | null; subcategoria: number | null }>({ categoria: null, subcategoria: null });
+  const [catIa, setCatIa] = useState(false);
   const reembolsoAberto = !despesa || !despesa.reembolso_situacao || ["pendente", "cancelado"].includes(despesa.reembolso_situacao);
   const regras = useRegrasReembolso(open);
   const profs = useProfissionais(open && reembolso);
@@ -102,6 +107,8 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
     setAtualizarConta(true);
     setReembolso(despesa?.reembolso_situacao === "pendente");
     setQuemPagou(despesa?.reembolso_usuario_id ?? null);
+    setCat({ categoria: despesa?.fin_categoria_id ?? null, subcategoria: despesa?.fin_subcategoria_id ?? null });
+    setCatIa(false);
   }, [open, despesa]);
   /* eslint-enable react-hooks/set-state-in-effect */
   const set = <K extends keyof FormDespesa>(k: K, v: FormDespesa[K]) => {
@@ -119,7 +126,7 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
     setAviso(null);
     if (!file || !ehRecibo(file)) return;
     setLendo(true);
-    const r = await lerRecibo(file);
+    const r = await lerRecibo(file, reembolso && reembolsoAberto);
     setLendo(false);
     if ("erro" in r) {
       setAviso(`${r.erro} O arquivo continua anexado como comprovante.`);
@@ -147,12 +154,16 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
     }
     setF(n);
     setIa(novos);
+    if (c.categoria_id) {
+      setCat({ categoria: c.categoria_id, subcategoria: c.subcategoria_id ?? null });
+      setCatIa(true);
+    }
     if (!Object.keys(c).length) setAviso("Não consegui ler os dados deste recibo. Preencha à mão; o arquivo segue como comprovante.");
   };
 
   const salvar = useMutation({
     mutationFn: async () => {
-      const body = { ...f, descricao: f.descricao.trim(), valor: paraApi(f.valor), reembolso: reembolsoAberto ? reembolso : !!despesa?.reembolso_situacao, reembolso_usuario_id: reembolso ? quemPagou : null };
+      const body = { ...f, descricao: f.descricao.trim(), valor: paraApi(f.valor), reembolso: reembolsoAberto ? reembolso : !!despesa?.reembolso_situacao, reembolso_usuario_id: reembolso ? quemPagou : null, fin_categoria_id: reembolso ? cat.categoria : null, fin_subcategoria_id: reembolso ? cat.subcategoria : null };
       const d = despesa
         ? await api.put<DespesaOut>(`/faturamento/despesas/${despesa.id}`, { ...body, atualizar_conta: !!contaAberta && podeEncaminhar && atualizarConta })
         : await api.post<DespesaOut>(`/faturamento/casos/${casoId}/despesas`, encaminhar && !reembolso ? { ...body, conta_pagar: encaminharParaApi(cfg) } : body);
@@ -242,7 +253,10 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
               <Switch checked={reembolso} onCheckedChange={setReembolso} aria-label="Pedido de reembolso" /> Pedido de reembolso (pago do próprio bolso)
             </label>
             <p className="text-xs text-muted-foreground">
-              O profissional recebe de volta depois que um administrador aprovar, em Financeiro › Reembolsos. A despesa vai para o faturamento do cliente do mesmo jeito.
+              {regras.data?.exige_aprovacao === false
+                ? "Sem aprovador: o reembolso é aprovado sozinho e vai para Contas a pagar. "
+                : "O profissional recebe de volta depois que um administrador aprovar, em Financeiro › Reembolsos. "}
+              A despesa vai para o faturamento do cliente do mesmo jeito.
               {regras.data?.exige_comprovante ? " O comprovante é obrigatório." : ""}
             </p>
             {reembolso && (
@@ -258,6 +272,21 @@ export function DespesaDialog({ open, onOpenChange, casoId, despesa }: { open: b
                     ))}
                 </NativeSelect>
               </Field>
+            )}
+            {reembolso && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <CategoriaReembolsoCampos
+                  regras={regras.data}
+                  categoria={cat.categoria}
+                  subcategoria={cat.subcategoria}
+                  onChange={(categoria, subcategoria) => {
+                    setCat({ categoria, subcategoria });
+                    setCatIa(false);
+                  }}
+                  idBase="desp-reemb"
+                  ia={catIa}
+                />
+              </div>
             )}
           </div>
         ) : (

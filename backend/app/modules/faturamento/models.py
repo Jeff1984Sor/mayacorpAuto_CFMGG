@@ -109,6 +109,8 @@ class ConfigFaturamento(Base, Timestamped):
     # pedido é só um alerta na tela
     reembolso_exige_comprovante: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     reembolso_limite: Mapped[Decimal | None] = mapped_column(Dinheiro)
+    # desligado = sem aprovador: o pedido é aprovado sozinho (com o comprovante, se exigido) e a conta a pagar já nasce
+    reembolso_exige_aprovacao: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class Contrato(Base, Timestamped):
@@ -531,6 +533,9 @@ class Despesa(Base, Timestamped):
     reembolso_motivo: Mapped[str | None] = mapped_column(Text)
     reembolso_decidido_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))
     reembolso_decidido_em: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    # categoria/subcategoria do Financeiro (tipo despesa) da conta a pagar do reembolso; vazio = "Reembolso de despesas"
+    fin_categoria_id: Mapped[int | None] = mapped_column(ForeignKey("fin_categoria.id", ondelete="SET NULL"))
+    fin_subcategoria_id: Mapped[int | None] = mapped_column(ForeignKey("fin_subcategoria.id", ondelete="SET NULL"))
 
     caso: Mapped[Caso] = relationship()
 

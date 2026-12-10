@@ -705,6 +705,12 @@ class EnriquecerIn(BaseModel):
 @router.post("/ia/ler-recibo")
 async def ler_recibo_ia(ctx: Operador, arquivo: UploadFile = File(...)):
     """Lê um recibo/comprovante (foto ou PDF) e sugere data, tipo, descrição e valor da despesa (nada é salvo)."""
+    return {"campos": await ler_recibo(ctx, arquivo)}
+
+
+async def ler_recibo(ctx, arquivo: UploadFile, categorias: list | None = None) -> dict:
+    """Os campos do recibo lidos pela IA. Com `categorias` (do Financeiro, tipo despesa), sugere também a categoria e a
+    subcategoria, só entre as que existem."""
     from app.modules.rpa_nfse.leitura_nota import texto_do_pdf
 
     dados = await arquivo.read()
@@ -721,6 +727,12 @@ async def ler_recibo_ia(ctx: Operador, arquivo: UploadFile = File(...)):
     else:
         raise HTTPException(400, "Envie foto ou PDF do recibo.")
     tipos = "custas|copias|deslocamento|correio|diligencia|honorario_perito|outros"
+    cats = ""
+    if categorias:
+        linhas = [f"{c.id}: {c.nome}" + (" (subcategorias: " + "; ".join(f"{s_.id}: {s_.nome}" for s_ in c.subcategorias if s_.ativo) + ")"
+                                         if any(s_.ativo for s_ in c.subcategorias) else "") for c in categorias]
+        cats = ("\nEscolha também a categoria financeira mais adequada (o id) e, se houver, a subcategoria (o id), SÓ desta "
+                "lista; null se nenhuma servir:\n" + "\n".join(linhas))
     r = _ia(ctx, "ler_recibo", SISTEMA_CASO,
             "Leia o recibo/comprovante de uma despesa de escritório de advocacia e extraia: data do pagamento, tipo "
             f"({tipos}: custas = guias/taxas judiciais e cartório; deslocamento = táxi, Uber, estacionamento, pedágio, "
@@ -728,7 +740,8 @@ async def ler_recibo_ia(ctx: Operador, arquivo: UploadFile = File(...)):
             "diligencia = correspondente/diligência; honorario_perito = perito), descrição curta e clara (ex.: "
             "'Uber até o Fórum João Mendes', 'Guia de custas iniciais — TJSP') e valor total pago. Use null se não "
             'estiver legível; nunca invente. Formato: {"data": "AAAA-MM-DD", "tipo": "...", "descricao": str, "valor": number, '
-            '"fornecedor": str}' + (f"\nTexto do recibo:\n{texto[:15000]}" if texto else ""), anexo)
+            '"fornecedor": str' + (', "categoria_id": int, "subcategoria_id": int' if cats else "") + "}" + cats
+            + (f"\nTexto do recibo:\n{texto[:15000]}" if texto else ""), anexo)
     out: dict = {}
     try:
         if r.get("data"):
@@ -748,7 +761,23 @@ async def ler_recibo_ia(ctx: Operador, arquivo: UploadFile = File(...)):
         pass
     if r.get("fornecedor"):
         out["fornecedor"] = str(r["fornecedor"])[:200]
-    return {"campos": out}
+    if categorias:
+        validas = {c.id: {s_.id for s_ in c.subcategorias if s_.ativo} for c in categorias}
+
+        def _int(v):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return None
+
+        cid, sid = _int(r.get("categoria_id")), _int(r.get("subcategoria_id"))
+        if cid in validas:
+            out["categoria_id"] = cid
+            if sid in validas[cid]:
+                out["subcategoria_id"] = sid
+    return out
+
+
 
 
 @router.post("/ia/enriquecer")
@@ -1276,7 +1305,8 @@ def _desp_out(ctx, d: Despesa, aviso: str | None = None) -> DespesaOut:
                                                   data_pagamento=conta.data_pagamento) if conta else None,
                       aviso=aviso, reembolso_situacao=reembolsos.situacao(ctx.db, d), reembolso_usuario_id=d.reembolso_usuario_id,
                       reembolso_usuario_nome=(r.nome if (r := ctx.db.get(Usuario, d.reembolso_usuario_id)) else None)
-                      if d.reembolso_usuario_id else None, reembolso_motivo=d.reembolso_motivo)
+                      if d.reembolso_usuario_id else None, reembolso_motivo=d.reembolso_motivo,
+                      fin_categoria_id=d.fin_categoria_id, fin_subcategoria_id=d.fin_subcategoria_id)
 
 
 def _exigir(ctx, permissao: str, texto: str) -> None:
@@ -1326,6 +1356,7 @@ def lancar_despesa(cid: int, dados: DespesaIn, ctx: Operador):
     if dados.conta_pagar:
         _validar_encaminhar(ctx, dados.conta_pagar)
     quem = profissional_de(ctx, dados.reembolso_usuario_id) if dados.reembolso and dados.reembolso_usuario_id else ctx.usuario.id
+    _categoria_reembolso(ctx, dados)
     d = Despesa(tenant_id=ctx.tenant_id, caso_id=cid, lancado_por_id=ctx.usuario.id, **dados.model_dump(exclude=_SO_ENTRADA))
     if dados.reembolso:
         reembolsos.marcar_pedido(d, quem)
@@ -1336,6 +1367,8 @@ def lancar_despesa(cid: int, dados: DespesaIn, ctx: Operador):
         ctx.auditar("faturamento.reembolso.pedir", "fat_despesa", d.id, descricao=f"{d.descricao}: {d.valor} (usuário #{quem})")
     if dados.conta_pagar:
         _encaminhar(ctx, d, dados.conta_pagar)
+    if dados.reembolso:
+        _aprovar_sozinho(ctx, d)
     ctx.db.commit()
     if dados.reembolso:
         from app.modules.faturamento.routes_reembolsos import avisar_novo
@@ -1345,6 +1378,25 @@ def lancar_despesa(cid: int, dados: DespesaIn, ctx: Operador):
 
 
 _SO_ENTRADA = {"conta_pagar", "atualizar_conta", "reembolso", "reembolso_usuario_id"}
+
+
+def _aprovar_sozinho(ctx, d: Despesa) -> None:
+    try:
+        reembolsos.aprovar_sozinho(ctx, d)
+    except reembolsos.RegraReembolso as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def _categoria_reembolso(ctx, dados: DespesaIn) -> None:
+    """A categoria do Financeiro só vale no pedido de reembolso (é a da conta que nasce ao aprovar)."""
+    if not dados.reembolso:
+        dados.fin_categoria_id = dados.fin_subcategoria_id = None
+        return
+    try:
+        dados.fin_categoria_id, dados.fin_subcategoria_id = reembolsos.validar_categoria(
+            ctx.db, ctx.tenant_id, dados.fin_categoria_id, dados.fin_subcategoria_id)
+    except reembolsos.RegraReembolso as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @router.get("/despesas/conta-pagar/opcoes")
@@ -1401,6 +1453,10 @@ def alterar_despesa(did: int, dados: DespesaIn, ctx: Operador):
     if dados.atualizar_conta and d.conta_pagar_id:
         _exigir(ctx, "contas_pagar.editar", "alterar a conta a pagar")
     antes = {"valor": d.valor, "data": d.data, "descricao": d.descricao}
+    if d.reembolso_status not in (None, "pendente", "cancelado"):  # pedido já decidido: a categoria não muda por aqui
+        dados.fin_categoria_id, dados.fin_subcategoria_id = d.fin_categoria_id, d.fin_subcategoria_id
+    else:
+        _categoria_reembolso(ctx, dados)
     for k, v in dados.model_dump(exclude=_SO_ENTRADA).items():
         setattr(d, k, v)
     # o pedido de reembolso só liga/desliga ou troca de profissional enquanto não foi decidido
@@ -1415,6 +1471,7 @@ def alterar_despesa(did: int, dados: DespesaIn, ctx: Operador):
         d.reembolso_usuario_id = d.reembolso_status = None
         ctx.auditar("faturamento.reembolso.cancelar", "fat_despesa", d.id, descricao=f"{d.descricao}: deixou de ser pedido de reembolso")
     ctx.db.flush()
+    _aprovar_sozinho(ctx, d)
     aviso = despesa_conta.ao_alterar(ctx.db, d, antes, dados.atualizar_conta)
     if aviso and dados.atualizar_conta and d.conta_pagar_id and aviso.endswith("atualizada."):
         ctx.auditar("financeiro.conta_pagar.alterar", "fin_conta_pagar", d.conta_pagar_id,
@@ -1469,6 +1526,7 @@ async def enviar_comprovante(did: int, ctx: Operador, arquivo: UploadFile = File
     anexo.nome = (Path(arquivo.filename or "").name or destino.name)[:255]
     anexo.caminho, anexo.tamanho, anexo.mime = str(destino), len(conteudo), arquivo.content_type
     anexo.descricao = f"{d.data:%d/%m/%Y} · {d.descricao} · R$ {d.valor}"[:300]
+    _aprovar_sozinho(ctx, d)  # reembolso sem aprovador esperando o comprovante
     ctx.db.commit()
     return _desp_out(ctx, d)
 

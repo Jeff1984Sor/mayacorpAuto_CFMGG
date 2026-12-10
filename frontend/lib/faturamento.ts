@@ -400,6 +400,9 @@ export interface DespesaOut {
   reembolso_usuario_id: number | null;
   reembolso_usuario_nome: string | null;
   reembolso_motivo: string | null;
+  /** categoria/subcategoria do Financeiro da conta do reembolso */
+  fin_categoria_id: number | null;
+  fin_subcategoria_id: number | null;
 }
 
 export interface DespesaContaOut {

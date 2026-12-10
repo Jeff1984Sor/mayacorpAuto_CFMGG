@@ -6,7 +6,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { HandCoins, Paperclip, Plus, Receipt, Upload, X } from "lucide-react";
+import { HandCoins, Loader2, Paperclip, Plus, Receipt, Sparkles, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -41,33 +41,127 @@ export function SeloReembolso({ situacao, nome }: { situacao: string; nome?: str
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const paraApi = (s: string) => String(toNum(s.replace(/\./g, "").replace(",", ".")));
 
-/** "Pedir reembolso": escolhe o caso, preenche a despesa e anexa o recibo (qualquer usuário; o pedido é dele). */
+interface LidoPelaIA {
+  data?: string;
+  tipo?: TipoDespesa;
+  descricao?: string;
+  valor?: string;
+  categoria_id?: number;
+  subcategoria_id?: number;
+}
+
+/** Categoria e subcategoria do Financeiro da conta do reembolso (vazia = a padrão, "Reembolso de despesas"). */
+export function CategoriaReembolsoCampos({
+  regras,
+  categoria,
+  subcategoria,
+  onChange,
+  idBase,
+  ia,
+}: {
+  regras: RegrasReembolso | undefined;
+  categoria: number | null;
+  subcategoria: number | null;
+  onChange: (categoria: number | null, subcategoria: number | null) => void;
+  idBase: string;
+  ia?: boolean;
+}) {
+  const cats = regras?.categorias ?? [];
+  const atual = categoria ?? regras?.categoria_padrao_id ?? null;
+  const subs = cats.find((c) => c.id === atual)?.subcategorias ?? [];
+  return (
+    <>
+      <Field label="Categoria" htmlFor={`${idBase}-cat`} dica={ia ? "Sugerida pela IA" : undefined}>
+        <NativeSelect id={`${idBase}-cat`} value={atual ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null, null)}>
+          {cats.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nome}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <Field label="Subcategoria" htmlFor={`${idBase}-sub`}>
+        <NativeSelect id={`${idBase}-sub`} value={subcategoria ?? ""} disabled={subs.length === 0} onChange={(e) => onChange(atual, e.target.value ? Number(e.target.value) : null)}>
+          <option value="">{subs.length ? "Sem subcategoria" : "Nenhuma nesta categoria"}</option>
+          {subs.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.nome}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+    </>
+  );
+}
+
+/** "Pedir reembolso": anexa o recibo (a IA lê e preenche), escolhe o caso e confere os campos (qualquer usuário; o pedido é dele). */
 export function PedirReembolsoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
   const regras = useRegrasReembolso(open);
   const [casoId, setCasoId] = useState<number | null>(null);
   const [f, setF] = useState({ data: hoje(), tipo: "deslocamento" as TipoDespesa, descricao: "", valor: "" });
+  const [cat, setCat] = useState<{ categoria: number | null; subcategoria: number | null }>({ categoria: null, subcategoria: null });
   const [arquivo, setArquivo] = useState<File | null>(null);
+  const [lendo, setLendo] = useState(false);
+  const [lidoIA, setLidoIA] = useState(false);
   /* eslint-disable react-hooks/set-state-in-effect -- recomeça ao abrir */
   useEffect(() => {
     if (!open) return;
     setCasoId(null);
     setF({ data: hoje(), tipo: "deslocamento", descricao: "", valor: "" });
+    setCat({ categoria: null, subcategoria: null });
     setArquivo(null);
+    setLidoIA(false);
   }, [open]);
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  async function escolher(arq: File | null) {
+    setArquivo(arq);
+    setLidoIA(false);
+    if (!arq) return;
+    if (arq.size > 15 * 1024 * 1024) return toast.error("O comprovante passa de 15 MB.");
+    setLendo(true);
+    try {
+      const fd = new FormData();
+      fd.append("arquivo", arq);
+      const { campos } = await api.post<{ campos: LidoPelaIA }>("/reembolsos/ler-recibo", fd);
+      setF((x) => ({
+        data: campos.data ?? x.data,
+        tipo: campos.tipo ?? x.tipo,
+        descricao: campos.descricao ?? x.descricao,
+        valor: campos.valor ? toNum(campos.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : x.valor,
+      }));
+      if (campos.categoria_id) setCat({ categoria: campos.categoria_id, subcategoria: campos.subcategoria_id ?? null });
+      setLidoIA(true);
+      toast.success("Recibo lido pela IA", { description: "Confira os campos antes de enviar." });
+    } catch (e) {
+      toast.error("A IA não conseguiu ler o recibo", { description: e instanceof Error ? e.message : "Preencha os campos à mão." });
+    } finally {
+      setLendo(false);
+    }
+  }
+
   const salvar = useMutation({
     mutationFn: async () => {
-      const r = await api.post<ReembolsoOut>("/reembolsos/pedidos", { caso_id: casoId, ...f, descricao: f.descricao.trim(), valor: paraApi(f.valor) });
+      const r = await api.post<ReembolsoOut>("/reembolsos/pedidos", {
+        caso_id: casoId,
+        ...f,
+        descricao: f.descricao.trim(),
+        valor: paraApi(f.valor),
+        fin_categoria_id: cat.categoria,
+        fin_subcategoria_id: cat.subcategoria,
+      });
       if (arquivo) {
         const fd = new FormData();
         fd.append("arquivo", arquivo);
-        await api.post(`/reembolsos/${r.id}/comprovante`, fd);
+        return await api.post<ReembolsoOut>(`/reembolsos/${r.id}/comprovante`, fd);
       }
       return r;
     },
-    onSuccess: () => {
-      toast.success("Pedido de reembolso enviado", { description: "Um administrador aprova; você acompanha em Meus reembolsos." });
+    onSuccess: (r) => {
+      toast.success(r.situacao === "aprovado" ? "Reembolso aprovado" : "Pedido de reembolso enviado", {
+        description: r.situacao === "aprovado" ? "Já está em Contas a pagar; você acompanha em Meus reembolsos." : "Um administrador aprova; você acompanha em Meus reembolsos.",
+      });
       qc.invalidateQueries({ queryKey: ["reembolsos"] });
       qc.invalidateQueries({ queryKey: ["fat"] });
       onOpenChange(false);
@@ -83,6 +177,7 @@ export function PedirReembolsoDialog({ open, onOpenChange }: { open: boolean; on
       rotuloSalvar="Enviar pedido"
       onSubmit={(e) => {
         e.preventDefault();
+        if (lendo) return toast.error("Aguarde a IA terminar de ler o recibo.");
         if (!casoId) return toast.error("Escolha o caso.");
         if (f.descricao.trim().length < 2) return toast.error("Informe a descrição.");
         if (!(toNum(paraApi(f.valor)) > 0)) return toast.error("Informe o valor, ex.: 48,90.");
@@ -92,6 +187,25 @@ export function PedirReembolsoDialog({ open, onOpenChange }: { open: boolean; on
       }}
     >
       <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="Comprovante"
+          obrigatorio={!!regras.data?.exige_comprovante}
+          htmlFor="pr-arq"
+          className="sm:col-span-2"
+          dica="PDF ou foto, até 15 MB. A IA lê o recibo e preenche os campos; confira antes de enviar."
+        >
+          <label htmlFor="pr-arq" className="flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm hover:bg-muted/40">
+            {lendo ? <Loader2 className="size-5 animate-spin text-info-ink" /> : arquivo ? <Receipt className="size-5 text-info-ink" /> : <Upload className="size-5 text-info-ink" />}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{arquivo ? `${arquivo.name} · ${tamanhoArquivo(arquivo.size)}` : "Escolher o recibo"}</span>
+              <span className="block text-xs text-muted-foreground">
+                {lendo ? "A IA está lendo o recibo…" : lidoIA ? "Lido pela IA" : arquivo ? "Trocar o arquivo" : "Comece por aqui: a IA preenche data, valor, descrição e categoria"}
+              </span>
+            </span>
+            {lidoIA && !lendo && <Sparkles className="size-4 text-info-ink" />}
+          </label>
+          <input id="pr-arq" type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => void escolher(e.target.files?.[0] ?? null)} />
+        </Field>
         <Field label="Caso" obrigatorio htmlFor="pr-caso" className="sm:col-span-2">
           <CasoCombo id="pr-caso" value={casoId} onChange={setCasoId} rotuloVazio="Escolha o caso…" />
         </Field>
@@ -110,15 +224,16 @@ export function PedirReembolsoDialog({ open, onOpenChange }: { open: boolean; on
         <Field label="Descrição" obrigatorio htmlFor="pr-desc" className="sm:col-span-2">
           <Input id="pr-desc" value={f.descricao} maxLength={300} onChange={(e) => setF({ ...f, descricao: e.target.value })} placeholder="ex.: Uber ida e volta ao fórum" />
         </Field>
+        <CategoriaReembolsoCampos
+          regras={regras.data}
+          categoria={cat.categoria}
+          subcategoria={cat.subcategoria}
+          onChange={(categoria, subcategoria) => setCat({ categoria, subcategoria })}
+          idBase="pr"
+          ia={lidoIA && !!cat.categoria}
+        />
         <Field label="Valor" obrigatorio htmlFor="pr-valor">
           <Input id="pr-valor" inputMode="decimal" className="font-mono" value={f.valor} placeholder="0,00" onChange={(e) => setF({ ...f, valor: e.target.value.replace(/[^\d,.]/g, "") })} />
-        </Field>
-        <Field label="Comprovante" obrigatorio={!!regras.data?.exige_comprovante} htmlFor="pr-arq" dica="PDF ou foto, até 15 MB.">
-          <label htmlFor="pr-arq" className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-dashed px-2.5 text-sm hover:bg-muted/40">
-            {arquivo ? <Receipt className="size-4 text-info-ink" /> : <Upload className="size-4 text-info-ink" />}
-            <span className="min-w-0 flex-1 truncate">{arquivo ? `${arquivo.name} · ${tamanhoArquivo(arquivo.size)}` : "Escolher o recibo"}</span>
-          </label>
-          <input id="pr-arq" type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
         </Field>
       </div>
     </FormDialog>
@@ -188,6 +303,7 @@ export function MeusReembolsos({ compacto }: { compacto?: boolean }) {
                   </td>
                   <td className="max-w-sm px-3 py-3">
                     <p>{x.descricao}</p>
+                    {x.categoria_nome && <p className="text-[11px] text-muted-foreground">{x.categoria_nome}</p>}
                     {x.situacao === "recusado" && x.motivo && <p className="text-[11px] text-danger-ink">Motivo: {x.motivo}</p>}
                   </td>
                   <td className="px-3 py-3 text-right font-mono font-semibold whitespace-nowrap tabular-nums">{moeda(x.valor)}</td>

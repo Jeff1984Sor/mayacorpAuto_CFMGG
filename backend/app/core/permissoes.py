@@ -262,7 +262,7 @@ _REGRAS: list[tuple[str, str, str | None]] = [
     # reembolsos: pedir, ver os seus, cancelar e anexar comprovante são de todo usuário (a rota confere se é o dono);
     # aprovar, recusar e gerar a conta: só o administrador (conferido na rota, 403 "Só administradores aprovam reembolsos.")
     ("GET", r"/reembolsos/(regras|meus)$", LIVRE),
-    ("POST", r"/reembolsos/pedidos$", LIVRE),
+    ("POST", r"/reembolsos/(pedidos|ler-recibo)$", LIVRE),
     ("*", r"/reembolsos/\d+/(cancelar|comprovante)$", LIVRE),
     ("POST", r"/reembolsos/(aprovar|recusar|gerar-conta)$", LIVRE),
     ("POST", r"/reembolsos/pagar$", "reembolsos.pagar"),
