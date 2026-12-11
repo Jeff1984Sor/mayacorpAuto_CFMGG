@@ -6,15 +6,15 @@ from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.core.deps import Ctx, Operador
 from app.core.models import Usuario
 from app.core.schemas import Mensagem, Schema
 from app.modules.comissoes import service
 from app.modules.comissoes.models import ALCANCES, RegraComissao
-from app.modules.faturamento.models import Caso, Contrato
-from app.modules.rpa_nfse.models import Tomador
+from app.modules.faturamento.models import Caso, Contrato, FaturaItem, Timesheet
+from app.modules.rpa_nfse.models import Fatura, Nfse, StatusFatura, TipoFatura, Tomador
 
 # as regras seguem a permissão dos profissionais (cfg_profissionais); a tela do financeiro, a de comissões
 regras_router = APIRouter(prefix="/config/usuarios", tags=["Comissões"])
@@ -179,6 +179,153 @@ def excluir_regra(uid: int, rid: int, ctx: Operador):
     ctx.db.delete(r)
     ctx.db.commit()
     return Mensagem(mensagem="Comissão excluída.")
+
+
+# ================================================================ aba Comissão do caso (só administradores)
+# As regras são as mesmas da ficha do profissional (com_regra, alcance "caso"): o que se faz aqui aparece lá.
+class CasoRegraIn(BaseModel):
+    percentual: Decimal = Field(ge=0, le=100, max_digits=5, decimal_places=2)
+    vigencia_inicio: date | None = None
+    ativo: bool = True
+    observacao: str | None = Field(None, max_length=200)
+
+
+class ProfissionalDoCaso(BaseModel):
+    usuario_id: int
+    nome: str
+    cargo: str | None = None
+    ativo: bool = True
+    responsavel: bool = False  # responsável pelo caso
+    minutos: int = 0  # horas lançadas no caso
+    percentual: Decimal | None = None  # o que vale hoje neste caso (None = sem regra que alcance)
+    alcance: str | None = None  # de onde vem: geral | cliente | contrato | caso
+    origem: str | None = None
+    regras_do_caso: list[RegraOut] = []
+    base: Decimal = Decimal(0)  # recebido neste caso que gerou comissão para ele
+    comissao: Decimal = Decimal(0)
+
+
+class ComissaoDoCasoOut(BaseModel):
+    caso_id: int
+    recebido: Decimal  # o que o cliente já pagou dos honorários deste caso (faturas NH pagas)
+    comissao: Decimal
+    profissionais: list[ProfissionalDoCaso]
+
+
+def _so_admin(ctx) -> None:
+    if not ctx.usuario.administrador:
+        raise HTTPException(403, "Só administradores configuram a comissão do caso.")
+
+
+def _caso(ctx, cid: int) -> Caso:
+    k = ctx.db.get(Caso, cid)
+    if not k or k.tenant_id != ctx.tenant_id:
+        raise HTTPException(404, "Caso não encontrado.")
+    return k
+
+
+def _recebido_no_caso(db, caso: Caso, fids: list[int]) -> Decimal:
+    """O que entrou dos honorários deste caso: a fatia do caso em cada fatura NH paga (o mesmo rateio da comissão)."""
+    pagas = list(db.scalars(select(Fatura).where(Fatura.id.in_(fids or [0]), Fatura.tipo == TipoFatura.honorarios,
+                                                 Fatura.status == StatusFatura.paga, Fatura.pago_em.is_not(None))))
+    if not pagas:
+        return Decimal(0)
+    itens: dict[int, list[FaturaItem]] = {}
+    for i in db.scalars(select(FaturaItem).where(FaturaItem.fatura_id.in_([f.id for f in pagas])).order_by(FaturaItem.id)):
+        itens.setdefault(i.fatura_id, []).append(i)
+    casos = {k.id: k for k in db.scalars(select(Caso).where(Caso.id.in_(
+        {i.caso_id for xs in itens.values() for i in xs if i.caso_id} or {0})))}
+    contratos = {c.id: c for c in db.scalars(select(Contrato).where(Contrato.id.in_(
+        {k.contrato_id for k in casos.values()} | {f.contrato_id for f in pagas if f.contrato_id} or {0})))}
+    notas = {f.nfse_id for f in pagas if f.nfse_id}
+    pago_nota = dict(db.execute(select(Nfse.id, Nfse.valor_pago).where(Nfse.id.in_(notas))).all()) if notas else {}
+    total = Decimal(0)
+    for f in pagas:
+        partes = service.partes_do_recebimento(f, service.q2(pago_nota.get(f.nfse_id) or f.total), itens.get(f.id, []),
+                                               casos, contratos)
+        total += sum((p.base for p in partes if p.caso_id == caso.id), Decimal(0))
+    return service.q2(total)
+
+
+@router.get("/caso/{cid}", response_model=ComissaoDoCasoOut)
+def comissao_do_caso(cid: int, ctx: Ctx):
+    """Quem ganha comissão neste caso, quanto (pela regra mais específica, hoje) e de onde vem a regra."""
+    _so_admin(ctx)
+    db, caso = ctx.db, _caso(ctx, cid)
+    contrato = db.get(Contrato, caso.contrato_id) if caso.contrato_id else None
+    regras: dict[int, list[RegraComissao]] = {}
+    for r in db.scalars(select(RegraComissao).where(RegraComissao.tenant_id == ctx.tenant_id).order_by(RegraComissao.id)):
+        regras.setdefault(r.usuario_id, []).append(r)
+    parte = service.Parte(caso_id=caso.id, contrato_id=contrato.id if contrato else None,
+                          cliente_id=contrato.tomador_id if contrato else None, pagador_id=None, base=Decimal(0))
+    hoje = service.hoje()
+    vigentes = {uid: service.escolher_regra([r for r in rs if r.ativo], parte, hoje) for uid, rs in regras.items()}
+    do_caso = {uid: [r for r in rs if r.alcance == "caso" and r.caso_id == caso.id] for uid, rs in regras.items()}
+    minutos = dict(db.execute(select(Timesheet.profissional_id, func.sum(Timesheet.minutos))
+                              .where(Timesheet.caso_id == caso.id).group_by(Timesheet.profissional_id)).all())
+
+    # prévia: faturas NH pagas com itens deste caso, pelo mesmo cálculo da tela Financeiro › Comissões
+    fids = list(db.scalars(select(FaturaItem.fatura_id).where(FaturaItem.caso_id == caso.id).distinct()))
+    apurado = service.apurar(db, ctx.tenant_id, fatura_ids=fids) if fids else {"linhas": []}
+    linhas = [x for x in apurado["linhas"] if x["caso_id"] == caso.id]
+    recebido = _recebido_no_caso(db, caso, fids)
+
+    uids = ({uid for uid, r in vigentes.items() if r} | {uid for uid, rs in do_caso.items() if rs} | set(minutos)
+            | ({caso.responsavel_id} if caso.responsavel_id else set()) | {x["usuario_id"] for x in linhas})
+    usuarios = {u.id: u for u in db.scalars(select(Usuario).where(Usuario.id.in_(uids or {0}),
+                                                                  Usuario.tenant_id == ctx.tenant_id))}
+    tomadores = {t.id: t for t in db.scalars(select(Tomador).where(Tomador.id.in_(
+        {r.tomador_id for r in vigentes.values() if r and r.tomador_id} or {0})))}
+    contratos_r = {c.id: c for c in db.scalars(select(Contrato).where(Contrato.id.in_(
+        {r.contrato_id for r in vigentes.values() if r and r.contrato_id} or {0})))}
+
+    saida = []
+    for uid, u in usuarios.items():
+        r = vigentes.get(uid)
+        minhas = [x for x in linhas if x["usuario_id"] == uid]
+        saida.append(ProfissionalDoCaso(
+            usuario_id=uid, nome=u.nome, cargo=u.cargo.nome if u.cargo else None, ativo=u.ativo,
+            responsavel=uid == caso.responsavel_id, minutos=int(minutos.get(uid) or 0),
+            percentual=r.percentual if r else None, alcance=r.alcance if r else None,
+            origem=("Este caso" if r.alcance == "caso" else service.descrever_regra(r, tomadores, contratos_r, {})) if r else None,
+            regras_do_caso=[_regra_out(ctx, x) for x in do_caso.get(uid, [])],
+            base=sum((x["base"] for x in minhas), Decimal(0)), comissao=sum((x["comissao"] for x in minhas), Decimal(0))))
+    saida.sort(key=lambda p: (p.percentual is None, not p.responsavel, p.nome.lower()))
+    return ComissaoDoCasoOut(caso_id=caso.id, recebido=recebido,
+                             comissao=sum((p.comissao for p in saida), Decimal(0)), profissionais=saida)
+
+
+def _dados_caso(cid: int, dados: CasoRegraIn) -> RegraIn:
+    return RegraIn(alcance="caso", caso_id=cid, percentual=dados.percentual, vigencia_inicio=dados.vigencia_inicio,
+                   ativo=dados.ativo, observacao=dados.observacao)
+
+
+def _regra_do_caso(ctx, cid: int, rid: int) -> RegraComissao:
+    r = ctx.db.get(RegraComissao, rid)
+    if not r or r.tenant_id != ctx.tenant_id or r.alcance != "caso" or r.caso_id != cid:
+        raise HTTPException(404, "Comissão não encontrada neste caso.")
+    return r
+
+
+@router.post("/caso/{cid}/profissional/{uid}", response_model=RegraOut, status_code=201)
+def criar_regra_do_caso(cid: int, uid: int, dados: CasoRegraIn, ctx: Ctx):
+    _so_admin(ctx)
+    _caso(ctx, cid)
+    return criar_regra(uid, _dados_caso(cid, dados), ctx)
+
+
+@router.put("/caso/{cid}/regras/{rid}", response_model=RegraOut)
+def alterar_regra_do_caso(cid: int, rid: int, dados: CasoRegraIn, ctx: Ctx):
+    _so_admin(ctx)
+    r = _regra_do_caso(ctx, cid, rid)
+    return alterar_regra(r.usuario_id, rid, _dados_caso(cid, dados), ctx)
+
+
+@router.delete("/caso/{cid}/regras/{rid}", response_model=Mensagem)
+def excluir_regra_do_caso(cid: int, rid: int, ctx: Ctx):
+    _so_admin(ctx)
+    r = _regra_do_caso(ctx, cid, rid)
+    return excluir_regra(r.usuario_id, rid, ctx)
 
 
 # ================================================================ Financeiro › Comissões

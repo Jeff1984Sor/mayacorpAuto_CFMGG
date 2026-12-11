@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Briefcase, CalendarClock, Clock, EyeOff, Lock, Paperclip, Pencil, Plus, Receipt, Sparkles, Timer, Trash2, Upload, UsersRound, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Briefcase, CalendarClock, Clock, EyeOff, Lock, Paperclip, Pencil, Percent, Plus, Receipt, Sparkles, Timer, Trash2, Upload, UsersRound, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -22,6 +22,7 @@ import { EnriquecerIA, erroHoras, HorasInput, minutosDe } from "@/components/fat
 import { AvisoPeriodo, useDataFechada } from "@/components/faturamento/periodo-aberto";
 import { TarefasCaso } from "@/components/faturamento/tarefas";
 import { RegrasCobranca } from "@/components/faturamento/regras";
+import { ComissaoDoCaso } from "@/components/comissoes/comissao-do-caso";
 import { ProcessoDoCaso } from "@/components/tribunais/processo-do-caso";
 import { ConfirmDialog } from "@/components/mayacorp/confirm-dialog";
 import { EmptyState } from "@/components/mayacorp/empty-state";
@@ -37,6 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { abrirArquivo, api } from "@/lib/api";
 import { useUsaContrato } from "@/lib/contrato";
+import { useRecurso } from "@/lib/recursos";
 import { useAuth } from "@/lib/auth";
 import { TOM_STATUS_CASO } from "@/lib/casos";
 import { type CasoIn, type CasoOut, type DespesaOut, hhmm, ROTULO_DESPESA, type TimesheetOut } from "@/lib/faturamento";
@@ -560,8 +562,11 @@ export default function CasoPage() {
   const { id } = useParams<{ id: string }>();
   const cid = Number(id);
   const qc = useQueryClient();
-  const { pode } = useAuth();
+  const { pode, administrador } = useAuth();
   const podeEditar = pode("casos.editar");
+  // aba Comissão: só administradores, e só com o módulo de comissões no plano
+  const temComissoes = useRecurso("comissoes");
+  const verComissao = administrador && temComissoes;
   // ?aba=partes: o novo caso salva e cai direto na aba Partes
   const abaDaUrl = useSearchParams().get("aba");
   const [aba, setAba] = useState(abaDaUrl ?? "detalhes");
@@ -693,6 +698,11 @@ export default function CasoPage() {
               Anexos{c.qtd_anexos > 0 && <span className="text-xs text-muted-foreground tabular-nums">{c.qtd_anexos}</span>}
             </TabsTrigger>
             <TabsTrigger value="regra">Regra de Cobrança</TabsTrigger>
+            {verComissao && (
+              <TabsTrigger value="comissao">
+                <Percent /> Comissão
+              </TabsTrigger>
+            )}
           </TabsList>
         </div>
         <TabsContent value="detalhes" className="pt-4">
@@ -723,6 +733,11 @@ export default function CasoPage() {
             vazioTexto={`Sem regra própria, o caso segue as regras do ${usaContrato ? "contrato" : "cliente"}. Crie uma se este caso é cobrado de outro jeito (ex.: êxito, valor fixo do processo).`}
           />
         </TabsContent>
+        {verComissao && (
+          <TabsContent value="comissao" className="pt-4">
+            <ComissaoDoCaso casoId={c.id} />
+          </TabsContent>
+        )}
       </Tabs>
       <CasoDialog open={editar} onOpenChange={setEditar} contratoId={c.contrato_id} caso={c} />
       <PreencherCasoDialog

@@ -98,3 +98,34 @@ export const ROTULO_SITUACAO: Record<SituacaoComissao, string> = { a_pagar: "A p
 
 export const pctFmt = (v: string | number | null | undefined) =>
   v == null || v === "" ? "—" : `${Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
+
+/** Aba Comissão do caso (só administradores): GET /financeiro/comissoes/caso/{id}. */
+export interface ProfissionalDoCaso {
+  usuario_id: number;
+  nome: string;
+  cargo: string | null;
+  ativo: boolean;
+  responsavel: boolean;
+  minutos: number;
+  /** O que vale hoje neste caso (null = nenhuma regra alcança). */
+  percentual: string | null;
+  alcance: AlcanceComissao | null;
+  origem: string | null;
+  regras_do_caso: RegraComissaoOut[];
+  base: string;
+  comissao: string;
+}
+
+export interface ComissaoDoCasoOut {
+  caso_id: number;
+  recebido: string;
+  comissao: string;
+  profissionais: ProfissionalDoCaso[];
+}
+
+export interface CasoRegraComissaoIn {
+  percentual: number;
+  vigencia_inicio: string | null;
+  ativo: boolean;
+  observacao?: string | null;
+}

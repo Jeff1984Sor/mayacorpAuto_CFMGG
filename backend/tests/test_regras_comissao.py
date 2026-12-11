@@ -312,3 +312,53 @@ def test_desconto_sem_caso_nao_vira_fatia_negativa():
     partes = service.partes_do_recebimento(fat, Decimal("800"), itens, casos, {})
     assert [(p.caso_id, p.base) for p in partes] == [(10, Decimal("480.00")), (20, Decimal("320.00"))]
     assert all(p.base > 0 for p in partes)
+
+
+def test_aba_comissao_do_caso(cliente):  # noqa: F811
+    """A aba Comissão do caso usa as mesmas regras da ficha do profissional e é só do administrador."""
+    c, h = cliente, _login(cliente)
+    perfis = {p["nome"]: p for p in c.get("/api/config/perfis", headers=h).json()}
+    dora, h_dora, _ = _usuario_com_perfil(c, h, "dora.comissao@cfme.com.br", perfis["Financeiro"]["id"])
+    edu, _, _ = _usuario_com_perfil(c, h, "edu.comissao@cfme.com.br", perfis["Advogado"]["id"])
+    w = _cliente(c, h, "Cliente Comissão W", 81000004)
+    k = _contrato(c, h, w, "Contencioso W")
+    caso = _caso(c, h, k, "Caso W", responsavel_id=edu["id"])
+    url = f"/api/financeiro/comissoes/caso/{caso['id']}"
+
+    # só administrador, mesmo com permissão de comissões
+    assert c.get(url, headers=h_dora).status_code == 403
+    assert c.post(f"{url}/profissional/{edu['id']}", headers=h_dora, json={"percentual": "5"}).status_code == 403
+
+    # sem regra: o responsável aparece, sem percentual
+    d = c.get(url, headers=h).json()
+    p = {x["usuario_id"]: x for x in d["profissionais"]}
+    assert p[edu["id"]]["responsavel"] and p[edu["id"]]["percentual"] is None and float(d["recebido"]) == 0
+
+    # herda a do contrato; a do caso vence; a ficha do profissional enxerga a regra criada pelo caso
+    _regra(c, h, edu["id"], "contrato", "10", contrato_id=k["id"])
+    p = {x["usuario_id"]: x for x in c.get(url, headers=h).json()["profissionais"]}
+    assert (float(p[edu["id"]]["percentual"]), p[edu["id"]]["alcance"]) == (10, "contrato")
+    assert p[edu["id"]]["origem"].startswith("Contrato #")
+    r = c.post(f"{url}/profissional/{edu['id']}", headers=h, json={"percentual": "25"})
+    assert r.status_code == 201, r.text
+    rid = r.json()["id"]
+    assert any(x["id"] == rid and x["alcance"] == "caso" for x in c.get(f"/api/config/usuarios/{edu['id']}/comissoes", headers=h).json())
+    assert c.post(f"{url}/profissional/{edu['id']}", headers=h, json={"percentual": "30"}).status_code == 400  # igual
+
+    # recebimento: comissão calculada igual à do Financeiro
+    _cobrar(c, h, caso, "2000.00")
+    _pagar(c, h, _faturar(c, h, w)[0])
+    d = c.get(url, headers=h).json()
+    p = {x["usuario_id"]: x for x in d["profissionais"]}
+    assert float(d["recebido"]) == 2000 and float(p[edu["id"]]["comissao"]) == 500 and p[edu["id"]]["origem"] == "Este caso"
+
+    # alterar para 0% (sem comissão aqui) e excluir (volta a herdar)
+    assert c.put(f"{url}/regras/{rid}", headers=h, json={"percentual": "0"}).status_code == 200
+    p = {x["usuario_id"]: x for x in c.get(url, headers=h).json()["profissionais"]}
+    assert float(p[edu["id"]]["percentual"]) == 0 and float(p[edu["id"]]["comissao"]) == 0
+    outro = _caso(c, h, k, "Caso W2")
+    assert c.delete(f"/api/financeiro/comissoes/caso/{outro['id']}/regras/{rid}", headers=h).status_code == 404
+    assert c.delete(f"{url}/regras/{rid}", headers=h).status_code == 200
+    p = {x["usuario_id"]: x for x in c.get(url, headers=h).json()["profissionais"]}
+    assert p[edu["id"]]["alcance"] == "contrato" and p[edu["id"]]["regras_do_caso"] == []
+    assert dora["id"] not in p
