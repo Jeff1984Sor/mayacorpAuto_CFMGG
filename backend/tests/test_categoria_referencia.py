@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.core.models import Cargo, Tenant
+from app.modules.faturamento.models import TabelaPreco
 from app.modules.migracao import cadastros
 from app.modules.migracao.models import MigReferencia
 from tests.test_api_fluxo import _login, cliente  # noqa: F401  (fixture)
@@ -61,3 +62,33 @@ def test_importa_categorias_com_o_codigo_da_origem(cliente):  # noqa: F811
 def test_arquivo_com_problema_nao_importa_nada(ruim):
     with pytest.raises(cadastros.CadastroInvalido):
         cadastros.ler_categorias(ruim)
+
+
+CAB = "cdTabelaPreco\tdsNome\tdsNome\tvlHora\tnrMoeda\n"
+
+
+def test_importa_tabelas_de_preco_com_o_codigo_da_origem(cliente):  # noqa: F811
+    arq = CAB + ("90\tTab Ref 2026\tRef T1\t1750.00\t1\n91\tNão utilizar Ref\tRef T1\t1200.00\t1\n"
+                 "92\tZerada Ref\tRef T1\t0.00\t1\n90\tTab Ref 2026\tRef T2\t350.00\t1\n")
+    with SessionLocal() as db:
+        t = db.scalars(select(Tenant).order_by(Tenant.id)).first().id
+        with pytest.raises(cadastros.CadastroInvalido, match="Ref T1, Ref T2"):  # categoria vem antes
+            cadastros.importar_tabelas(db, t, cadastros.ler_tabelas(arq))
+        db.add_all([Cargo(tenant_id=t, nome="Ref T1"), Cargo(tenant_id=t, nome="Ref T2")])
+        db.commit()
+        r = cadastros.importar_tabelas(db, t, cadastros.ler_tabelas(arq))
+        assert (r.novas, r.ligadas, r.iguais) == (3, 0, 0)
+        db.commit()
+        r = cadastros.importar_tabelas(db, t, cadastros.ler_tabelas(arq))
+        assert (r.novas, r.ligadas, r.iguais) == (0, 0, 3)
+        tabs = {x.chave: db.get(TabelaPreco, x.registro_id)
+                for x in db.scalars(select(MigReferencia).where(MigReferencia.entidade == "tabela_preco"))}
+        assert sorted(i.valor_hora for i in tabs["90"].itens) == [Decimal("350"), Decimal("1750")] and tabs["90"].ativo
+        assert tabs["91"].ativo is False and tabs["92"].ativo and tabs["92"].itens[0].valor_hora == 0
+
+
+@pytest.mark.parametrize("linha", ["1\tA\tB\t10\t2", "1\tA\tB\tx\t1", "1\tA\tB\t1\t1\n1\tA\tb\t2\t1", "1\tA\tB\t1\t1\n1\tC\tD\t2\t1",
+                                   "1\tA\tB\t1\t1\n2\tA\tB\t2\t1"])
+def test_tabela_com_problema_nao_importa(linha):
+    with pytest.raises(cadastros.CadastroInvalido):
+        cadastros.ler_tabelas(CAB + linha)
