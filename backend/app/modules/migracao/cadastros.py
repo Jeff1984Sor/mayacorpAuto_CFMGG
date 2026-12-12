@@ -2,7 +2,8 @@
 
     uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
         [--profissionais <arq>] [--clientes <arq>] [--areas <arq> [--so-estas-areas]]
-        [--contratos <arq> [--sem-emissora]] [--revisores <arq>] [--dry-run]
+        [--contratos <arq> [--sem-emissora]] [--revisores <arq>] [--pagadores <arq>]
+        [--dry-run]
 
 O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente`, `area` e `contrato`, chave = código): é por ele
 que os próximos arquivos (contratos, casos, horas) acham o registro. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
@@ -754,6 +755,66 @@ def importar_revisores(db: Session, tenant_id: int, origem: dict[str, list[str]]
     return r
 
 
+# ---------------------------------------------------------------- pagadores do contrato
+def ler_pagadores(conteudo: str) -> dict[str, list[tuple[str, Decimal]]]:
+    """Contrato → [(código do cliente pagador, %)], na ordem do arquivo; linha idêntica conta uma vez só."""
+    linhas = _celulas(conteudo)
+    cab = [chave_nome(c) for c in linhas[0]] if linhas else []
+    if len(cab) < 3 or cab[0] != "cdcontrato" or not cab[1].startswith("cdpagador") or cab[2] != "vlpctparticipacao":
+        raise CadastroInvalido("Esperava as colunas cdContrato, cdPagador e vlPctParticipacao.")
+    saida: dict[str, list[tuple[str, Decimal]]] = {}
+    for n, ln in enumerate(linhas[1:], start=2):
+        cel = [c.strip() for c in ln[:3]]
+        if not any(cel):
+            continue
+        pct = decimal(cel[2]) if len(cel) == 3 else None
+        if pct is None or not 0 < pct <= 100 or not cel[0].isdigit() or not cel[1].isdigit():
+            raise CadastroInvalido(f"Linha {n}: contrato, pagador ou percentual inválido ({cel}).")
+        lista = saida.setdefault(cel[0], [])
+        if (cel[1], pct) not in lista:
+            lista.append((cel[1], pct))
+    if not saida:
+        raise CadastroInvalido("Nenhum pagador no arquivo.")
+    return saida
+
+
+def importar_pagadores(db: Session, tenant_id: int, origem: dict[str, list[tuple[str, Decimal]]]) -> Resultado:
+    """Não dá commit. `novas` = outro pagador ou divisão gravada; `iguais` = o próprio cliente paga (não se guarda nada)
+    ou já estava assim. Divisão que não soma 100% não é adivinhada: o contrato fica como está, com a ressalva."""
+    r = Resultado()
+    refs = {(x.entidade, x.chave): x.registro_id for x in db.scalars(select(MigReferencia).where(
+        MigReferencia.tenant_id == tenant_id, MigReferencia.entidade.in_(("cliente", "contrato"))))}
+    contratos = {c.id: c for c in db.scalars(select(Contrato).where(Contrato.tenant_id == tenant_id))}
+    nomes = dict(db.execute(select(Tomador.id, Tomador.nome).where(Tomador.tenant_id == tenant_id)).all())
+    for codigo, pags in origem.items():
+        c = contratos.get(refs.get(("contrato", codigo), 0))
+        if c is None:
+            r.ressalvas.append(f"contrato {codigo} não importado: pagador {', '.join(p for p, _ in pags)} ficou de fora")
+            continue
+        if falta := [p for p, _ in pags if ("cliente", p) not in refs]:
+            r.ressalvas.append(f"contrato {codigo} {c.nome}: pagador {', '.join(falta)} não é cliente cadastrado; nada mudou")
+            continue
+        lista = [contrato_cobranca.Pagador(refs[("cliente", p)], pct) for p, pct in pags]
+        texto = " + ".join(f"{nomes[x.tomador_id]} {x.percentual.normalize():f}%" for x in lista)
+        try:
+            lista = contrato_cobranca.validar_pagadores(db, tenant_id, lista)
+        except contrato_cobranca.CobrancaInvalida as e:
+            r.ressalvas.append(f"contrato {codigo} {c.nome}: {texto}. {e} Nada mudou")
+            continue
+        if c.cotas() == [(x.tomador_id, x.percentual) for x in lista]:
+            r.iguais += 1
+            continue
+        if c.pagadores:
+            r.iguais += 1
+            r.ressalvas.append(f"contrato {codigo} {c.nome}: já tinha outro pagador definido no MayaJus; nada mudou")
+            continue
+        contrato_cobranca.salvar_pagadores(c, lista)
+        r.novas += 1
+        r.linhas.append(f"{codigo} → {c.nome}: paga {texto}")
+    db.flush()
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
@@ -772,9 +833,10 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--contratos", help="contratos da origem, com cabeçalho (cdContrato, cdCliente, dsTitulo, cdSituacaoContrato...)")
     ap.add_argument("--sem-emissora", action="store_true", help="deixa a empresa emissora dos contratos vazia (preenche numa próxima rodada)")
     ap.add_argument("--revisores", help="revisores dos contratos: cdContratoRevisor, cdContrato e cdFuncionario, com cabeçalho")
+    ap.add_argument("--pagadores", help="pagadores dos contratos: cdContrato, cdPagador (código do cliente) e vlPctParticipacao, com cabeçalho")
     a = ap.parse_args(argv)
-    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas or a.contratos or a.revisores):
-        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas, --contratos e/ou --revisores")
+    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas or a.contratos or a.revisores or a.pagadores):
+        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas, --contratos, --revisores e/ou --pagadores")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -804,6 +866,8 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
                 feitos.append(("contratos", importar_contratos(db, t, contratos, not a.sem_emissora)))
             if a.revisores:
                 feitos.append(("revisores", importar_revisores(db, t, ler_revisores(Path(a.revisores).read_text(encoding="utf-8")))))
+            if a.pagadores:
+                feitos.append(("pagadores", importar_pagadores(db, t, ler_pagadores(Path(a.pagadores).read_text(encoding="utf-8")))))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e

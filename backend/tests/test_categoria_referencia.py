@@ -329,3 +329,31 @@ def test_contrato_com_varios_revisores_na_api(cliente):  # noqa: F811
     assert minhas(a)[0]["outros_revisores"] == ["Refv c"] and minhas(c) and not minhas(b)
     assert cliente.put(url, headers=h, json={**base, "outros_revisores_ids": [999999]}).status_code == 400
     cliente.delete(url, headers=h)
+
+
+def test_pagadores_do_contrato(cliente):  # noqa: F811
+    arq = ("cdContrato\tcdPagador(cdclientE)\tvlPctParticipacao\n6601\t61\t100.00\n6602\t62\t100.00\n6602\t62\t100.00\n6603\t62\t70.00\n"
+           "6603\t63\t30.00\n6604\t61\t100.00\n6604\t62\t100.00\n6605\t69\t100.00\n6699\t61\t100.00\n")
+    origem = cadastros.ler_pagadores(arq)
+    with SessionLocal() as db:
+        t = Tenant(nome="Escritório dos pagadores", slug="refp-pagadores")
+        db.add(t)
+        db.flush()
+        cl = {k: Tomador(tenant_id=t.id, tipo="PJ", nome=f"Refp {k}", emails=[]) for k in ("61", "62", "63")}
+        db.add_all(cl.values())
+        db.flush()
+        cs = {str(n): Contrato(tenant_id=t.id, numero=n, tomador_id=cl["61"].id, nome=f"Refp {n}") for n in range(6601, 6606)}
+        db.add_all(cs.values())
+        db.flush()
+        db.add_all([MigReferencia(tenant_id=t.id, entidade="cliente", chave=k, registro_id=x.id) for k, x in cl.items()]
+                   + [MigReferencia(tenant_id=t.id, entidade="contrato", chave=k, registro_id=x.id) for k, x in cs.items()])
+        db.flush()
+        r = cadastros.importar_pagadores(db, t.id, origem)
+        assert (r.novas, r.iguais, len(r.ressalvas)) == (2, 1, 3)
+        ids = {k: x.id for k, x in cl.items()}
+        assert cs["6601"].pagadores == [] and cs["6602"].cotas() == [(ids["62"], 100)]
+        assert cs["6603"].cotas() == [(ids["62"], 70), (ids["63"], 30)]
+        assert cs["6604"].pagadores == [] and any("6604" in x and "100%" in x for x in r.ressalvas)  # dois de 100%: não adivinha
+        r = cadastros.importar_pagadores(db, t.id, origem)
+        assert (r.novas, r.iguais) == (0, 3)
+        db.rollback()
