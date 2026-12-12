@@ -1592,6 +1592,7 @@ def _tenant(db: Session, slug: str) -> Tenant:
 
 
 def main(argv: list[str] | None = None) -> Relatorio:
+    import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
 
     ap = argparse.ArgumentParser(prog="app.modules.migracao.importar", description=__doc__,

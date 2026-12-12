@@ -359,6 +359,7 @@ def importar_profissionais(db: Session, tenant_id: int, origem: list[Profissiona
 
 
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
+    import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
     from app.modules.migracao.importar import _tenant
 

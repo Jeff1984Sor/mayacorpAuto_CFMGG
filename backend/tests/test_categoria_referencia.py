@@ -106,9 +106,9 @@ def _prof(cod, nome, email, cpf, oab="", ativo="1", cep="4159060", saida=""):
 
 
 def test_importa_profissionais_sem_acesso_e_com_o_codigo(cliente):  # noqa: F811
-    arq = CAB_PROF + (_prof(801, "Jessica Antiga", "jessica@refp.com.br", "52998224725", "469318 SP", "0", saida="2025-03-17 00:00:00.000")
+    arq = CAB_PROF + (_prof(801, "Jessica Antiga", "jessica@refp.com.br", "73184620590", "469318 SP", "0", saida="2025-03-17 00:00:00.000")
                       + _prof(802, "Jéssica Nova ", "jessica@refp.com.br", "1234567890", "361.076", cep="542200")
-                      + _prof(803, "Carlos Augusto Ref", "carlos@refp.com.br", "11144477735"))
+                      + _prof(803, "Carlos Augusto Ref", "carlos@refp.com.br", "64092731850"))
     with SessionLocal() as db:
         t = db.scalars(select(Tenant).order_by(Tenant.id)).first().id
         db.add(Cargo(tenant_id=t, nome="Ref P1"))
@@ -128,7 +128,7 @@ def test_importa_profissionais_sem_acesso_e_com_o_codigo(cliente):  # noqa: F811
         f = db.scalar(select(FichaRH).where(FichaRH.usuario_id == antiga.id))
         assert f.data_demissao == date(2025, 3, 17) and f.data_nascimento == date(1990, 1, 12) and f.rg == "43.994.731-5"
         # quem já usava o sistema continua igual; só o vazio foi preenchido, e o nome da origem leva até ele
-        assert carlos.nome == "Carlos Ref" and carlos.acesso_sistema and carlos.logradouro == "Rua Dele" and carlos.cpf == "11144477735"
+        assert carlos.nome == "Carlos Ref" and carlos.acesso_sistema and carlos.logradouro == "Rua Dele" and carlos.cpf == "64092731850"
         assert us["carlos augusto ref"].id == carlos.id
         assert (nova.login, antiga.login, carlos.login) == ("jessica", None, "carlos")  # começo do e-mail, só de quem está ativo
 
