@@ -507,7 +507,7 @@ def cancelar_matricula(mid: int, ctx: Ctx):
     u = ctx.db.get(Usuario, m.usuario_id)
     if m.origem == "obrigatorio" and u and u.ativo and service.obrigatorio_para(m.curso, u):
         raise HTTPException(409, "O curso é obrigatório para esta pessoa: a rotina diária a matricularia de novo. "
-                                 "Mude o curso (cargos ou obrigatoriedade) antes de cancelar.")
+                                 "Mude o curso (categorias ou obrigatoriedade) antes de cancelar.")
     ctx.auditar("rh_treinamentos.desmatricular", "trn_matricula", m.id, descricao=f"{u.nome if u else m.usuario_id} · {m.curso.titulo}")
     ctx.db.delete(m)
     ctx.db.commit()
@@ -604,7 +604,7 @@ def relatorio_excel(ctx: Ctx, curso_id: int | None = None, usuario_id: int | Non
     wb = Workbook()
     ws = wb.active
     ws.title = "Treinamentos"
-    ws.append(["Colaborador", "Cargo", "Curso", "Origem", "Situação", "Atrasado", "Progresso (%)", "Tentativas", "Melhor nota",
+    ws.append(["Colaborador", "Categoria", "Curso", "Origem", "Situação", "Atrasado", "Progresso (%)", "Tentativas", "Melhor nota",
                "Matriculado em", "Prazo", "Concluído em", "Válido até"])
 
     def dia(d):

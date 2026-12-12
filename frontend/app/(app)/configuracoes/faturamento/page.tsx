@@ -49,7 +49,7 @@ function Cargos() {
   const criar = useMutation({
     mutationFn: () => api.post<CargoOut>("/config/cargos", { nome: novo.trim(), ordem: (lista.at(-1)?.ordem ?? 0) + 1, ativo: true }),
     onSuccess: (c) => {
-      toast.success(`Cargo “${c.nome}” criado`);
+      toast.success(`Categoria “${c.nome}” criada`);
       setNovo("");
       invalidar();
     },
@@ -89,9 +89,9 @@ function Cargos() {
         </span>
         <div className="min-w-0 flex-1">
           <h2 id="cargos-t" className="font-semibold">
-            Cargos
+            Categorias do profissional
           </h2>
-          <p className="text-sm text-muted-foreground">A categoria de cada profissional. As tabelas de preço dão um valor/hora por cargo.</p>
+          <p className="text-sm text-muted-foreground">Sócio, Advogado, Estagiário… As tabelas de preço dão um valor/hora por categoria.</p>
         </div>
       </header>
       <form
@@ -101,7 +101,7 @@ function Cargos() {
           if (novo.trim().length >= 2) criar.mutate();
         }}
       >
-        <Input aria-label="Nome do novo cargo" value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="Novo cargo, ex.: Sócio, Advogado pleno, Estagiário" />
+        <Input aria-label="Nome da nova categoria" value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="Nova categoria, ex.: Sócio, Advogado pleno, Estagiário" />
         <Button type="submit" disabled={novo.trim().length < 2 || criar.isPending}>
           {criar.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Adicionar
         </Button>
@@ -113,7 +113,7 @@ function Cargos() {
           ))}
         </div>
       ) : lista.length === 0 ? (
-        <EmptyState icone={BriefcaseBusiness} titulo="Nenhum cargo ainda" descricao="Comece pelos cargos da equipe (Sócio, Advogado, Estagiário…) para montar as tabelas de preço." />
+        <EmptyState icone={BriefcaseBusiness} titulo="Nenhuma categoria ainda" descricao="Comece pelas categorias da equipe (Sócio, Advogado, Estagiário…) para montar as tabelas de preço." />
       ) : (
         <ul className="divide-y">
           {lista.map((c, i) => (
@@ -134,7 +134,7 @@ function Cargos() {
                     if (editando.nome.trim().length >= 2) salvar.mutate({ ...c, nome: editando.nome.trim() });
                   }}
                 >
-                  <Input aria-label="Nome do cargo" value={editando.nome} onChange={(e) => setEditando({ ...editando, nome: e.target.value })} className="h-8" autoFocus onKeyDown={(e) => e.key === "Escape" && setEditando(null)} />
+                  <Input aria-label="Nome da categoria" value={editando.nome} onChange={(e) => setEditando({ ...editando, nome: e.target.value })} className="h-8" autoFocus onKeyDown={(e) => e.key === "Escape" && setEditando(null)} />
                   <Button type="submit" size="icon-sm" aria-label="Salvar" disabled={salvar.isPending}>
                     <Check />
                   </Button>
@@ -151,7 +151,7 @@ function Cargos() {
                   <Link
                     href="/configuracoes/usuarios"
                     className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                    title="Profissionais ativos neste cargo"
+                    title="Profissionais ativos nesta categoria"
                   >
                     <Users className="size-3" /> {c.qtd_funcionarios}
                   </Link>
@@ -171,8 +171,8 @@ function Cargos() {
       <ConfirmDialog
         open={!!excluir}
         onOpenChange={(o) => !o && setExcluir(null)}
-        titulo={`Excluir o cargo “${excluir?.nome ?? ""}”?`}
-        descricao="Se houver profissionais ou tabelas de preço usando este cargo, ele só é desativado."
+        titulo={`Excluir a categoria “${excluir?.nome ?? ""}”?`}
+        descricao="Se houver profissionais ou tabelas de preço usando esta categoria, ela só é desativada."
         confirmar="Excluir"
         destrutivo
         carregando={remover.isPending}
@@ -249,7 +249,7 @@ function TabelaDialog({
       open={open}
       onOpenChange={onOpenChange}
       titulo={tabela ? `Editar ${tabela.nome}` : base ? `Duplicar ${base.nome}` : "Nova tabela de preço"}
-      descricao="Valor/hora de cada cargo. Cargo em branco fica fora da tabela, e as horas dele aparecem com aviso em Itens a faturar."
+      descricao="Valor/hora de cada categoria. Categoria em branco fica fora da tabela, e as horas dela aparecem com aviso em Itens a faturar."
       largura="lg"
       salvando={salvar.isPending}
       rotuloSalvar={tabela ? "Salvar tabela" : "Criar tabela"}
@@ -270,12 +270,12 @@ function TabelaDialog({
           <Input id="tabela-nome" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="ex.: Tabela padrão 2026, Contencioso, Cliente estratégico" autoFocus />
         </Field>
         {visiveis.length === 0 ? (
-          <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Cadastre os cargos ao lado antes de montar a tabela.</div>
+          <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Cadastre as categorias ao lado antes de montar a tabela.</div>
         ) : (
           <div className="overflow-hidden rounded-xl border">
             <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
               <span>
-                {preenchidos} de {visiveis.length} cargos com valor
+                {preenchidos} de {visiveis.length} categorias com valor
               </span>
               <span className="flex items-center gap-1.5">
                 <label htmlFor="tabela-reajuste">Reajustar</label>
@@ -300,7 +300,7 @@ function TabelaDialog({
             <table className="w-full text-sm">
               <thead className="sr-only">
                 <tr>
-                  <th>Cargo</th>
+                  <th>Categoria</th>
                   <th>Valor/hora</th>
                 </tr>
               </thead>
@@ -376,7 +376,7 @@ function Tabelas() {
           <h2 id="tabelas-t" className="font-semibold">
             Tabelas de preço
           </h2>
-          <p className="text-sm text-muted-foreground">Valor/hora por cargo. O {usaContrato ? "contrato" : "cliente"} escolhe a tabela, e o caso pode trocar.</p>
+          <p className="text-sm text-muted-foreground">Valor/hora por categoria do profissional. O {usaContrato ? "contrato" : "cliente"} escolhe a tabela, e o caso pode trocar.</p>
         </div>
         <div className="flex items-center gap-3">
           {todas.some((t) => !t.ativo) && (
@@ -396,7 +396,7 @@ function Tabelas() {
         <EmptyState
           icone={Table2}
           titulo="Nenhuma tabela de preço"
-          descricao={listaCargos.length === 0 ? "Cadastre os cargos primeiro, depois monte a tabela com o valor/hora de cada um." : "Monte a primeira tabela com o valor/hora de cada cargo."}
+          descricao={listaCargos.length === 0 ? "Cadastre as categorias primeiro, depois monte a tabela com o valor/hora de cada uma." : "Monte a primeira tabela com o valor/hora de cada categoria."}
           acao={
             listaCargos.length > 0 && (
               <Button onClick={() => setDialogo({ tabela: null, base: null })}>
@@ -411,7 +411,7 @@ function Tabelas() {
             <thead>
               <tr className="border-b bg-muted/40">
                 <th scope="col" className="sticky left-0 z-10 min-w-40 bg-muted/90 px-4 py-2.5 text-left text-xs font-medium text-muted-foreground backdrop-blur">
-                  Cargo
+                  Categoria
                 </th>
                 {lista.map((t) => (
                   <th key={t.id} scope="col" className={cn("min-w-44 px-3 py-2 text-right align-bottom", !t.ativo && "opacity-60")}>
@@ -438,7 +438,7 @@ function Tabelas() {
                       </DropdownMenu>
                     </div>
                     <p className="text-[11px] font-normal text-muted-foreground">
-                      {t.ativo ? `${t.itens.length} cargo(s)` : "inativa"}
+                      {t.ativo ? `${t.itens.length} categoria(s)` : "inativa"}
                     </p>
                   </th>
                 ))}
@@ -600,7 +600,7 @@ export default function ConfigFaturamentoPage() {
         </p>
       )}
       <TabsList className="mb-4">
-        <TabsTrigger value="precos">Cargos e tabelas de preço</TabsTrigger>
+        <TabsTrigger value="precos">Categorias do profissional e tabelas de preço</TabsTrigger>
         <TabsTrigger value="areas">Áreas de atuação</TabsTrigger>
         <TabsTrigger value="campos">Campos adicionais</TabsTrigger>
         <TabsTrigger value="listas">Listas</TabsTrigger>

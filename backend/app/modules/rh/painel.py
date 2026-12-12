@@ -50,7 +50,7 @@ def indicadores(db: Session, tenant_id: int, hoje: date | None = None) -> dict:
     dem = sum(s["desligamentos"] for s in serie)
     turnover = round(((adm + dem) / 2) / media * 100, 1) if media else 0.0
 
-    por_cargo = Counter((u.cargo.nome if u.cargo else "Sem cargo") for u in ativos)
+    por_cargo = Counter((u.cargo.nome if u.cargo else "Sem categoria") for u in ativos)
     por_contrato = Counter(TIPOS_CONTRATO.get((fichas[u.id].tipo_contrato if u.id in fichas else None) or "", "Não informado") for u in ativos)
     por_depto: dict[str, dict] = {}
     custo_total = ZERO

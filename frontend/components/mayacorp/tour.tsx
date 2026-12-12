@@ -90,7 +90,7 @@ function passosEscritorio(nome: string): Passo[] {
       icone: Users,
       titulo: "2º passo: traga a equipe",
       texto:
-        "Cadastre os profissionais com cargo e OAB. Quem só lança horas não precisa de login; quem usa o sistema recebe convite por e-mail.",
+        "Cadastre os profissionais com categoria e OAB. Quem só lança horas não precisa de login; quem usa o sistema recebe convite por e-mail.",
     },
     {
       alvo: "nav:/cadastros/clientes",

@@ -88,8 +88,8 @@ export default function ColaboradoresPage() {
                 </option>
               ))}
             </NativeSelect>
-            <NativeSelect aria-label="Cargo" value={cargo} onChange={(e) => setCargo(e.target.value)} className="w-40">
-              <option value="">Cargo</option>
+            <NativeSelect aria-label="Categoria do profissional" value={cargo} onChange={(e) => setCargo(e.target.value)} className="w-40">
+              <option value="">Categoria</option>
               {op.data?.cargos.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.nome}
@@ -138,7 +138,7 @@ export default function ColaboradoresPage() {
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Nome</th>
-                  <th className="px-3 py-2.5 font-medium">Cargo</th>
+                  <th className="px-3 py-2.5 font-medium">Categoria</th>
                   <th className="px-3 py-2.5 font-medium">Departamento</th>
                   <th className="px-3 py-2.5 font-medium">Contrato</th>
                   <th className="px-3 py-2.5 font-medium">Gestor</th>

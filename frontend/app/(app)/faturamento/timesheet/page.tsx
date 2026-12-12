@@ -148,7 +148,7 @@ function LancarHoras() {
   });
   const avisos: string[] = [];
   if (caso && !caso.tabela_preco_efetiva) avisos.push("Este caso não tem tabela de preço: as horas entram sem valor/hora.");
-  if (prof && !prof.cargo_nome) avisos.push(`${prof.nome} está sem cargo: sem valor/hora na tabela de preço.`);
+  if (prof && !prof.cargo_nome) avisos.push(`${prof.nome} está sem categoria: sem valor/hora na tabela de preço.`);
 
   return (
     <section className="card-surface relative mb-5 overflow-hidden" aria-labelledby="lh-t">
@@ -492,7 +492,7 @@ function TimesheetCentral() {
           </div>
           {r.sem_valor_hora > 0 && (
             <p className="flex items-center gap-2 rounded-xl bg-warning/10 px-3 py-2 text-sm text-warning-ink">
-              <AlertTriangle className="size-4" /> {r.sem_valor_hora} lançamento(s) a faturar sem valor/hora: confira o cargo do profissional e a tabela de preço do caso.{" "}
+              <AlertTriangle className="size-4" /> {r.sem_valor_hora} lançamento(s) a faturar sem valor/hora: confira a categoria do profissional e a tabela de preço do caso.{" "}
               <Link href="/configuracoes/faturamento" className="font-medium underline">
                 Tabelas de preço
               </Link>

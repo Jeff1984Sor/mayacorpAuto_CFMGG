@@ -149,7 +149,7 @@ def _col_horas(ctx) -> list[Coluna]:
         Coluna("caso", "Caso", "lista", True),
         Coluna("area", "Área", "lista"),
         Coluna("profissional", "Profissional", "lista", True),
-        Coluna("cargo", "Cargo", "lista"),
+        Coluna("cargo", "Categoria do profissional", "lista"),
         Coluna("descricao", "Descrição", "longo", True),
         Coluna("horas", "Horas", "horas", True),
         Coluna("situacao", "Situação", "lista"),
@@ -625,7 +625,7 @@ def _carregar_faturas(ctx, de, ate) -> list[dict]:
 def _col_colaboradores(ctx) -> list[Coluna]:
     return [
         Coluna("nome", "Nome", "texto", True),
-        Coluna("cargo", "Cargo", "lista", True),
+        Coluna("cargo", "Categoria do profissional", "lista", True),
         Coluna("departamento", "Departamento", "lista", True),
         Coluna("tipo_contrato", "Tipo de contrato", "lista", True),
         Coluna("situacao", "Situação", "lista", True),
@@ -701,7 +701,7 @@ FONTES: dict[str, Fonte] = {f.id: f for f in [
           "wallet", "casos.ver", "Despesas", "data", _col_despesas, _carregar_despesas),
     Fonte("faturas", "Faturas (NH e ND)", "Faturamento e recebimento: emissão, vencimento, pagamento e NFS-e.",
           "banknote", "relatorio_faturamento.ver", "Faturas", "emissao", _col_faturas, _carregar_faturas),
-    Fonte("colaboradores", "Colaboradores (RH)", "Equipe do escritório: cargo, departamento, contrato, admissão e desligamento.",
+    Fonte("colaboradores", "Colaboradores (RH)", "Equipe do escritório: categoria, departamento, contrato, admissão e desligamento.",
           "users", "rh_colaboradores.ver", "Colaboradores", None, _col_colaboradores, _carregar_colaboradores),
 ]}
 

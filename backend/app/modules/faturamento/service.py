@@ -196,7 +196,7 @@ def tabela_da_regra(regra: RegraCobranca, caso: Caso | None, contrato: Contrato)
 def _aviso_hora(nome: str, tabela_id: int | None) -> str:
     if not tabela_id:
         return "Escolha a tabela de preço no contrato ou no caso"
-    return f"{nome} sem cargo ou cargo sem valor/hora na tabela de preço"
+    return f"{nome} sem categoria ou categoria sem valor/hora na tabela de preço"
 
 
 def reservadas(db: Session, tenant_id: int, exceto_revisao: int | None = None) -> set[str]:

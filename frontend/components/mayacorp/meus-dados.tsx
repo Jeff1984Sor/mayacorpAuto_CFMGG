@@ -247,9 +247,9 @@ export function MeusDadosCard() {
       <div className="grid gap-4 border-t pt-4 sm:grid-cols-4">
         <SoLeitura label="CPF" valor={d.cpf ? mascaraCpf(d.cpf) : null} mono />
         <SoLeitura label="OAB" valor={d.oab} mono />
-        <SoLeitura label="Cargo" valor={d.cargo} />
+        <SoLeitura label="Categoria do profissional" valor={d.cargo} />
         <SoLeitura label="Admissão" valor={d.data_admissao ? data(d.data_admissao) : null} />
-        <p className="-mt-2 text-xs text-muted-foreground sm:col-span-4">CPF, OAB, cargo e admissão são alterados por um administrador.</p>
+        <p className="-mt-2 text-xs text-muted-foreground sm:col-span-4">CPF, OAB, categoria e admissão são alterados por um administrador.</p>
       </div>
 
       <div className="flex justify-end gap-2">

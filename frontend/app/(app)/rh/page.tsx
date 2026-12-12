@@ -142,7 +142,7 @@ export default function PainelRHPage() {
               )}
             </ChartCard>
 
-            <ChartCard titulo="Por cargo">
+            <ChartCard titulo="Por categoria do profissional">
               <Distribuicao dados={d.por_cargo} />
             </ChartCard>
             <ChartCard titulo="Por tipo de contrato">

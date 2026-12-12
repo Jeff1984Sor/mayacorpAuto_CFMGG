@@ -391,7 +391,7 @@ function Modelos({ modelos, pessoas, podeEditar }: { modelos: ModeloChecklist[];
             <div className="min-w-0">
               <p className="font-medium">{m.nome}</p>
               <p className="text-xs text-muted-foreground">
-                {ROTULO_PROCESSO[m.tipo]} · {m.itens.length} itens · {m.cargo_nome ?? "qualquer cargo"} · usado {m.em_uso} vez(es)
+                {ROTULO_PROCESSO[m.tipo]} · {m.itens.length} itens · {m.cargo_nome ?? "qualquer categoria"} · usado {m.em_uso} vez(es)
               </p>
             </div>
             {podeEditar && (
@@ -428,9 +428,9 @@ function Modelos({ modelos, pessoas, podeEditar }: { modelos: ModeloChecklist[];
                   <option value="desligamento">Desligamento</option>
                 </NativeSelect>
               </Field>
-              <Field label="Cargo">
+              <Field label="Categoria do profissional">
                 <NativeSelect value={dlg.cargo_id ?? ""} onChange={(e) => setDlg({ ...dlg, cargo_id: Number(e.target.value) || null })}>
-                  <option value="">Qualquer cargo</option>
+                  <option value="">Qualquer categoria</option>
                   {(cargos.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
                 </NativeSelect>
               </Field>

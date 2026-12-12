@@ -29,7 +29,7 @@ VALIDADE_LINK = timedelta(days=365)
 MARCADORES = {
     "nome": "Nome da pessoa",
     "documento": "CPF da pessoa (\"CPF 000.000.000-00\")",
-    "cargo": "Cargo da pessoa",
+    "cargo": "Categoria do profissional",
     "empresa": "Razão social e CNPJ do escritório",
     "cidade": "Cidade do escritório",
     "data": "Data por extenso (\"30 de novembro de 2026\")",

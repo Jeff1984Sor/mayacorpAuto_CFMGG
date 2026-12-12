@@ -118,7 +118,7 @@ export function VagaDialog({ vaga, onClose }: { vaga: VagaForm | null; onClose: 
           <Field label="Título" obrigatorio className="sm:col-span-2">
             <Input value={f.titulo} maxLength={160} onChange={(e) => setF({ ...f, titulo: e.target.value })} required />
           </Field>
-          <Field label="Cargo">
+          <Field label="Categoria do profissional">
             <NativeSelect value={f.cargo_id} onChange={(e) => setF({ ...f, cargo_id: e.target.value })}>
               <option value="">—</option>
               {cargos.data?.map((c) => (

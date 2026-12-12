@@ -46,7 +46,7 @@ const TIPOS: { v: TipoRegra; l: string; d: string; i: React.ComponentType<{ clas
 const FORMAS: { v: FormaFaixa; l: string }[] = [
   { v: "fixo", l: "Valor fixo pela faixa" },
   { v: "hora", l: "Valor por hora" },
-  { v: "tabela", l: "Tabela de preço × cargo" },
+  { v: "tabela", l: "Tabela de preço × categoria" },
   { v: "percentual", l: "% da tabela padrão" },
 ];
 
@@ -171,7 +171,7 @@ function Previa({ form }: { form: RegraIn }) {
                 {": "}
                 {x.forma === "fixo" && `${moeda(paraNumero(x.valor))} fechado, com qualquer quantidade de horas`}
                 {x.forma === "hora" && `${moeda(paraNumero(x.valor))} por hora`}
-                {x.forma === "tabela" && "valor/hora da tabela escolhida, pelo cargo de quem lançou"}
+                {x.forma === "tabela" && "valor/hora da tabela escolhida, pela categoria de quem lançou"}
                 {x.forma === "percentual" && `${x.percentual || "?"}% do valor/hora da tabela padrão`}
               </li>
             );
@@ -441,7 +441,7 @@ export function RegraDialog({
                     htmlFor="regra-tabela"
                     dica={
                       <>
-                        Vazio = usa a tabela do caso e, se não houver, a do {usaContrato ? "contrato" : "cliente"}. O valor/hora vem do cargo de quem lançou.{" "}
+                        Vazio = usa a tabela do caso e, se não houver, a do {usaContrato ? "contrato" : "cliente"}. O valor/hora vem da categoria de quem lançou.{" "}
                         <Link href="/configuracoes/faturamento" className="text-info-ink hover:underline">
                           Gerenciar tabelas
                         </Link>
@@ -452,7 +452,7 @@ export function RegraDialog({
                       <option value="">{usaContrato ? "A do caso ou do contrato" : "A do caso ou do cliente"}</option>
                       {tabelas.data?.filter((t) => t.ativo || t.id === f.tabela_preco_id).map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.nome} ({t.itens.length} cargo{t.itens.length === 1 ? "" : "s"})
+                          {t.nome} ({t.itens.length} categoria{t.itens.length === 1 ? "" : "s"})
                         </option>
                       ))}
                     </NativeSelect>

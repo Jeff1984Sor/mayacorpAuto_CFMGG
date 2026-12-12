@@ -54,7 +54,7 @@ def test_ia_desligada_explica_onde_ligar(cliente, ia_falsa):  # noqa: F811
     h = _login(cliente)
     cliente.put("/api/config/ia", headers=h, json={"ativo": False, "provedor": "openai"})
     r = cliente.post("/api/ia/preencher/cliente", headers=h, json={"texto": "Condomínio Solar, CNPJ 11.444.777/0001-61"})
-    assert r.status_code == 400 and "Configurações" in r.json()["detail"]
+    assert r.status_code == 400 and "Peça à MayaCorp" in r.json()["detail"]
 
 
 def test_preencher_cliente_valida_o_que_a_ia_devolve(cliente, ia_falsa):  # noqa: F811

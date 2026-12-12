@@ -85,7 +85,7 @@ function HorasForm({
   const prof = profs.data?.find((p) => String(p.id) === f.profissional_id);
   return (
     <div className="grid gap-3 sm:grid-cols-12">
-      <Field label="Profissional" htmlFor={`${idp}-prof`} className="sm:col-span-4" dica={prof ? (prof.cargo_nome ?? <span className="text-warning-ink">Sem cargo: sem valor/hora na tabela</span>) : undefined}>
+      <Field label="Profissional" htmlFor={`${idp}-prof`} className="sm:col-span-4" dica={prof ? (prof.cargo_nome ?? <span className="text-warning-ink">Sem categoria: sem valor/hora na tabela</span>) : undefined}>
         <NativeSelect id={`${idp}-prof`} value={f.profissional_id} disabled={fixo} onChange={(e) => set("profissional_id", e.target.value)}>
           {profs.data?.map((p) => (
             <option key={p.id} value={p.id}>
@@ -245,7 +245,7 @@ function Timesheet({ caso }: { caso: CasoOut }) {
                     <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{data(t.data)}</td>
                     <td className="px-3 py-3">
                       <p className="font-medium">{t.profissional_nome}</p>
-                      <p className="text-[11px] text-muted-foreground">{t.cargo_nome ?? "sem cargo"}</p>
+                      <p className="text-[11px] text-muted-foreground">{t.cargo_nome ?? "sem categoria"}</p>
                     </td>
                     <td className="max-w-md px-3 py-3 whitespace-pre-line">{t.descricao}</td>
                     <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">{hhmm(t.minutos)}</td>

@@ -147,7 +147,7 @@ export default function ProfissionaisPage() {
           <p className="text-sm text-muted-foreground">Equipe do escritório num cadastro só: quem acessa o sistema e quem só aparece no timesheet.</p>
         </div>
         <Button variant="outline" size="sm" render={<Link href="/configuracoes/faturamento" />}>
-          <BriefcaseBusiness /> Cargos e tabelas de preço
+          <BriefcaseBusiness /> Categorias e tabelas de preço
         </Button>
       </div>
 
@@ -180,9 +180,9 @@ export default function ProfissionaisPage() {
         <Toolbar>
           <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <SearchInput value={q} onChange={setQ} placeholder="Nome, e-mail, login, OAB ou CPF" />
-            <NativeSelect aria-label="Filtrar por cargo" value={cargoId} onChange={(e) => setCargoId(e.target.value)} className="h-9 sm:w-48">
-              <option value="">Todos os cargos</option>
-              <option value="sem">Sem cargo</option>
+            <NativeSelect aria-label="Filtrar por categoria do profissional" value={cargoId} onChange={(e) => setCargoId(e.target.value)} className="h-9 sm:w-48">
+              <option value="">Todas as categorias</option>
+              <option value="sem">Sem categoria</option>
               {cargos.data?.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.nome}
@@ -224,7 +224,7 @@ export default function ProfissionaisPage() {
           <EmptyState
             icone={Users}
             titulo={filtrando ? "Ninguém com esses filtros" : "Nenhum profissional cadastrado"}
-            descricao={filtrando ? "Limpe a busca ou troque o cargo e o acesso." : "Cadastre a equipe: quem acessa o sistema e quem só lança horas."}
+            descricao={filtrando ? "Limpe a busca ou troque a categoria e o acesso." : "Cadastre a equipe: quem acessa o sistema e quem só lança horas."}
             acao={
               filtrando ? (
                 <Button
@@ -253,7 +253,7 @@ export default function ProfissionaisPage() {
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Nome</th>
-                  <th className="px-3 py-2.5 font-medium">Cargo</th>
+                  <th className="px-3 py-2.5 font-medium">Categoria</th>
                   <th className="hidden px-3 py-2.5 font-medium md:table-cell">Login</th>
                   <th className="hidden px-3 py-2.5 font-medium lg:table-cell">E-mail</th>
                   <th className="px-3 py-2.5 font-medium">Perfil de acesso</th>
@@ -285,7 +285,7 @@ export default function ProfissionaisPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-3 py-3">{u.cargo_nome ?? <span className="text-xs text-warning-ink">Sem cargo</span>}</td>
+                    <td className="px-3 py-3">{u.cargo_nome ?? <span className="text-xs text-warning-ink">Sem categoria</span>}</td>
                     <td className="hidden px-3 py-3 md:table-cell">{u.login ? <span className="font-mono text-xs">{u.login}</span> : <span className="text-xs text-muted-foreground">—</span>}</td>
                     <td className="hidden max-w-56 truncate px-3 py-3 text-muted-foreground lg:table-cell">{u.email}</td>
                     <td className="px-3 py-3">

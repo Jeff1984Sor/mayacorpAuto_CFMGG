@@ -16,7 +16,7 @@ const EDICAO_PROPRIA = ["/configuracoes/usuarios", "/configuracoes/perfis", "/co
 
 export default function ConfiguracoesLayout({ children }: { children: React.ReactNode }) {
   const { pode, usuario } = useAuth();
-  const abas = ABAS.filter((a) => (!a.permissao || pode(a.permissao)) && (!a.equipe || usuario?.equipe_mayacorp));
+  const abas = ABAS.filter((a) => (!a.permissao || pode(a.permissao)) && (!a.equipe || usuario?.equipe_mayacorp) && (!a.painel || usuario?.painel_mayacorp));
   const pathname = usePathname();
   const router = useRouter();
   // /configuracoes vai para a primeira aba que o perfil enxerga

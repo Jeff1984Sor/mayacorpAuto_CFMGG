@@ -183,7 +183,7 @@ def _aplicar_modelo(ctx: Contexto, m: ModeloChecklist, body: ModeloIn) -> None:
     if body.cargo_id:
         c = ctx.db.get(Cargo, body.cargo_id)
         if not c or c.tenant_id != ctx.tenant_id:
-            raise HTTPException(400, "Cargo não encontrado.")
+            raise HTTPException(400, "Categoria do profissional não encontrada.")
     m.nome, m.tipo, m.cargo_id, m.ativo = body.nome.strip(), body.tipo, body.cargo_id, body.ativo
     atuais = {i.id: i for i in m.itens}
     novos = []

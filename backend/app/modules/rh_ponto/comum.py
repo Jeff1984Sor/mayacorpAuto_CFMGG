@@ -44,7 +44,7 @@ def usuario_do_escritorio(db: Session, tenant_id: int, uid: int | None, *, rotul
 def obter(db: Session, tenant_id: int, modelo, oid: int, nome: str):
     obj = db.get(modelo, oid)
     if not obj or obj.tenant_id != tenant_id:
-        raise HTTPException(404, f"{nome} não encontrado.")
+        raise HTTPException(404, f"{nome} não encontrad{'a' if nome.startswith('Categoria') else 'o'}.")
     return obj
 
 

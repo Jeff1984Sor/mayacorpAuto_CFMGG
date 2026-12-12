@@ -26,7 +26,7 @@ function Cartao({ no }: { no: NoOrganograma }) {
       <UserAvatar nome={no.nome} fotoUrl={no.foto_url} className="size-10" />
       <div className="min-w-0">
         <p className="truncate text-sm font-medium">{no.nome}</p>
-        <p className="truncate text-xs text-muted-foreground">{no.cargo ?? "Sem cargo"}</p>
+        <p className="truncate text-xs text-muted-foreground">{no.cargo ?? "Sem categoria"}</p>
         {no.departamento && <p className="truncate text-[11px] text-muted-foreground/80">{no.departamento}</p>}
       </div>
     </Link>

@@ -252,7 +252,7 @@ function AdicionarHorasDialog({ open, onOpenChange, rev, onFeito }: { open: bool
             ))}
           </NativeSelect>
         </Field>
-        <Field label="Profissional" htmlFor="rh-prof" className="sm:col-span-4" dica={prof && !prof.cargo_nome ? "Sem cargo: informe o valor/hora abaixo." : prof?.cargo_nome ?? undefined}>
+        <Field label="Profissional" htmlFor="rh-prof" className="sm:col-span-4" dica={prof && !prof.cargo_nome ? "Sem categoria: informe o valor/hora abaixo." : prof?.cargo_nome ?? undefined}>
           <NativeSelect id="rh-prof" value={f.profissional_id} onChange={(e) => set("profissional_id", e.target.value)}>
             {profs.data?.map((p) => (
               <option key={p.id} value={p.id}>
@@ -269,7 +269,7 @@ function AdicionarHorasDialog({ open, onOpenChange, rev, onFeito }: { open: bool
         <Field label="Horas" obrigatorio htmlFor="rh-horas" className="sm:col-span-2">
           <HorasInput id="rh-horas" value={f.horas} onChange={(v) => set("horas", v)} mostrarErro={tentou} />
         </Field>
-        <Field label="Valor/hora" htmlFor="rh-valor" className="sm:col-span-4" dica="Opcional. Vazio = o da tabela de preço do cargo.">
+        <Field label="Valor/hora" htmlFor="rh-valor" className="sm:col-span-4" dica="Opcional. Vazio = o da tabela de preço da categoria do profissional.">
           <div className="relative">
             <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-muted-foreground">R$</span>
             <Input id="rh-valor" value={f.valor_hora} onChange={(e) => set("valor_hora", e.target.value.replace(/[^\d,.]/g, ""))} className={cn("pl-8 font-mono", semValorHora && "border-warning ring-3 ring-warning/30")} inputMode="decimal" />
@@ -561,6 +561,7 @@ function PainelIA({
   onDestacar: (id: number) => void;
 }) {
   const ia: IaAnalise | null = rev.ia_analise;
+  const { usuario } = useAuth();
   const [erro, setErro] = useState<string | null>(null);
   const analisar = useMutation({
     mutationFn: () => api.post<RevisaoOut>(`/faturamento/revisoes/${rev.id}/ia`),
@@ -617,7 +618,7 @@ function PainelIA({
             <Info className="mt-0.5 size-3.5 shrink-0" />
             <span>
               {erro}{" "}
-              {/configur/i.test(erro) && (
+              {/desligada|falta a chave|recusada/i.test(erro) && usuario?.painel_mayacorp && (
                 <Link href="/configuracoes/ia" className="font-medium underline">
                   Configurar IA
                 </Link>

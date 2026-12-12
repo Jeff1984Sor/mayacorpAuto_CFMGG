@@ -93,7 +93,7 @@ COMPROVANTE_MAX = 15 * 1024 * 1024
 def _get(ctx, modelo, oid: int, nome: str):
     obj = ctx.db.get(modelo, oid)
     if not obj or obj.tenant_id != ctx.tenant_id:
-        raise HTTPException(404, f"{nome} não encontrado.")
+        raise HTTPException(404, f"{nome} não encontrad{'a' if nome.startswith('Categoria') else 'o'}.")
     return obj
 
 
@@ -139,9 +139,9 @@ def _salvar_tabela(ctx, t: TabelaPreco, dados: TabelaIn):
     ctx.db.flush()
     for it in dados.itens:
         if it.cargo_id in vistos:
-            raise HTTPException(400, "Cargo repetido na tabela.")
+            raise HTTPException(400, "Categoria repetida na tabela.")
         vistos.add(it.cargo_id)
-        _get(ctx, Cargo, it.cargo_id, "Cargo")
+        _get(ctx, Cargo, it.cargo_id, "Categoria do profissional")
         t.itens.append(TabelaPrecoItem(cargo_id=it.cargo_id, valor_hora=it.valor_hora))
 
 

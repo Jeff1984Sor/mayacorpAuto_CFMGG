@@ -79,7 +79,7 @@ CATALOGO: list[dict] = [
     ]},
     {"grupo": "Configurações", "recursos": [
         {"id": "cfg_identidade", "nome": "Identidade (nome, logo, cor)", "acoes": ["ver", "editar"]},
-        {"id": "cfg_profissionais", "nome": "Profissionais e cargos", "acoes": ["ver", "editar"]},
+        {"id": "cfg_profissionais", "nome": "Profissionais e categorias", "acoes": ["ver", "editar"]},
         {"id": "cfg_perfis", "nome": "Perfis de acesso", "acoes": ["ver", "editar"]},
         {"id": "cfg_emissoras", "nome": "Empresas emissoras", "acoes": ["ver", "editar"]},
         {"id": "cfg_certificado", "nome": "Certificado digital", "acoes": ["ver", "editar"]},

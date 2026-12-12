@@ -228,7 +228,7 @@ def _checar_cargo(ctx, cargo_id: int | None) -> None:
     if cargo_id:
         c = ctx.db.get(Cargo, cargo_id)
         if not c or c.tenant_id != ctx.tenant_id:
-            raise HTTPException(404, "Cargo não encontrado.")
+            raise HTTPException(404, "Categoria do profissional não encontrada.")
 
 
 @router.post("/usuarios", response_model=UsuarioOut)
@@ -392,11 +392,11 @@ def excluir_cargo(cid: int, ctx: Admin):
     if em_uso:
         c.ativo = False
         ctx.db.commit()
-        return Mensagem(mensagem="Cargo em uso (funcionários ou tabelas de preço): foi desativado.")
+        return Mensagem(mensagem="Categoria em uso (profissionais ou tabelas de preço): foi desativada.")
     ctx.auditar("cargo.excluir", "cargo", c.id, descricao=c.nome)
     ctx.db.delete(c)
     ctx.db.commit()
-    return Mensagem(mensagem="Cargo excluído.")
+    return Mensagem(mensagem="Categoria excluída.")
 
 
 # ---------------------------------------------------------------- perfis de acesso

@@ -95,13 +95,13 @@ export function CursoDialog({ open, onOpenChange, curso, onSalvo }: { open: bool
 
         <FormSection titulo="Obrigatoriedade e prazos" descricao="Curso obrigatório matricula sozinho quem precisa, inclusive quem entrar depois.">
           <div className="sm:col-span-2">
-            <SwitchRow titulo="Obrigatório" descricao="Sem cargo marcado, vale para toda a equipe.">
+            <SwitchRow titulo="Obrigatório" descricao="Sem categoria marcada, vale para toda a equipe.">
               <Switch checked={f.obrigatorio} onCheckedChange={(v) => set("obrigatorio", v)} />
             </SwitchRow>
           </div>
           {f.obrigatorio && (
             <div className="sm:col-span-2 rounded-xl border p-3">
-              <p className="mb-2 text-xs text-muted-foreground">Obrigatório só para os cargos:</p>
+              <p className="mb-2 text-xs text-muted-foreground">Obrigatório só para as categorias:</p>
               <div className="grid gap-2 sm:grid-cols-3">
                 {(cargos.data ?? []).map((c) => (
                   <label key={c.id} className="flex items-center gap-2 text-sm">
@@ -112,7 +112,7 @@ export function CursoDialog({ open, onOpenChange, curso, onSalvo }: { open: bool
                     {c.nome}
                   </label>
                 ))}
-                {cargos.data?.length === 0 && <p className="text-sm text-muted-foreground">Nenhum cargo cadastrado.</p>}
+                {cargos.data?.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma categoria cadastrada.</p>}
               </div>
             </div>
           )}

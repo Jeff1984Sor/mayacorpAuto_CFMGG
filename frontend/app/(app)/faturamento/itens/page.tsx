@@ -80,7 +80,7 @@ function linkAviso(aviso: string, contratoId: number, casoId: number | null, cli
   const dono = clienteId ?? `/faturamento/contratos/${contratoId}`;
   if (/tabela de pre[cç]o no (contrato|cliente)/i.test(aviso))
     return casoId ? { href: `/faturamento/casos/${casoId}`, rotulo: "Escolher no caso" } : { href: dono, rotulo: clienteId ? "Escolher no cliente" : "Escolher no contrato" };
-  if (/sem cargo/i.test(aviso)) return { href: "/configuracoes/faturamento", rotulo: "Ajustar cargo ou tabela" };
+  if (/sem (cargo|categoria)/i.test(aviso)) return { href: "/configuracoes/faturamento", rotulo: "Ajustar categoria ou tabela" };
   return { href: dono, rotulo: clienteId ? "Abrir cliente" : "Abrir contrato" };
 }
 

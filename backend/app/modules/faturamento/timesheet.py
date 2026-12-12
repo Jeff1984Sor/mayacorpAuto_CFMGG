@@ -172,7 +172,7 @@ def exportar_timesheet(ctx: Ctx, de: date | None = None, ate: date | None = None
               f"{x.minutos // 60}:{x.minutos % 60:02d}", float(_horas(x.minutos)), "Sim" if x.faturavel else "Não",
               x.fatura_codigo or ("A faturar" if x.faturavel else "—"), x.valor_hora, x.valor] for x in linhas]
     total_min = sum(x.minutos for x in linhas)
-    arq = tabela("Timesheet", ["Data", "Profissional", "Cargo", "Cliente", "Caso", "Descrição", "Horas (HH:MM)", "Horas (decimal)",
+    arq = tabela("Timesheet", ["Data", "Profissional", "Categoria", "Cliente", "Caso", "Descrição", "Horas (HH:MM)", "Horas (decimal)",
                                "Faturável", "Fatura", "Valor/hora", "Valor"], dados,
                  larguras=[12, 24, 20, 30, 34, 60, 12, 12, 10, 16, 12, 14], moeda={10, 11}, datas={0},
                  topo=["Timesheet", f"{de:%d/%m/%Y} a {ate:%d/%m/%Y}"],

@@ -31,7 +31,7 @@ MARCADORES: list[tuple[str, str, str]] = [
     ("endereco", "Endereço em uma linha", "Pessoa"),
     ("cidade", "Cidade", "Pessoa"),
     ("uf", "UF", "Pessoa"),
-    ("cargo", "Cargo (ou o cargo para documentos)", "Contrato"),
+    ("cargo", "Categoria do profissional (ou o cargo nos documentos)", "Contrato"),
     ("departamento", "Departamento", "Contrato"),
     ("tipo_contrato", "Tipo de contrato", "Contrato"),
     ("data_admissao", "Data de admissão", "Contrato"),

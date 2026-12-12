@@ -396,11 +396,11 @@ function IAConteudo() {
   );
 }
 
-/** A chave e o provedor de IA são da MayaCorp: só a equipe MayaCorp vê esta tela. */
+/** A chave e o provedor de IA são da MayaCorp: esta tela só existe no admin (a IA de cada escritório é liberada na ficha do cliente). */
 export default function IAPage() {
   const { usuario } = useAuth();
   if (!usuario) return null;
-  if (!usuario.equipe_mayacorp)
+  if (!usuario.painel_mayacorp)
     return <EmptyState icone={ShieldCheck} titulo="Gerenciado pela MayaCorp" descricao="A Inteligência Artificial é configurada pela equipe MayaCorp." />;
   return <IAConteudo />;
 }

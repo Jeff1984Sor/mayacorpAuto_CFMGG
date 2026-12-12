@@ -336,7 +336,7 @@ ALVOS: dict[str, Alvo] = {a.chave: a for a in [
     Alvo("profissionais", "Profissionais (equipe)", "cfg_profissionais.editar", ("/configuracoes/usuarios", "/faturamento/timesheet"), [
         C("nome", "Nome", obrigatorio=True, sinonimos=("nome completo", "funcionario", "profissional", "advogado")),
         C("email", "E-mail", "email", True, ("email", "e mail", "correio")),
-        C("cargo", "Cargo", sinonimos=("cargo", "funcao", "categoria", "posicao")),
+        C("cargo", "Categoria do profissional", sinonimos=("cargo", "categoria profissional", "funcao", "categoria", "posicao")),
         C("oab", "OAB", sinonimos=("oab", "inscricao")),
         C("cpf", "CPF", "doc", sinonimos=("cpf",)),
         C("telefone", "Telefone", sinonimos=("telefone", "celular", "whatsapp", "fone")),

@@ -304,7 +304,7 @@ def listar_vagas(ctx: Ctx, status: str | None = Query(None, pattern="^(rascunho|
 
 def _aplicar_vaga(ctx: Contexto, v: RecrutVaga, d: VagaIn) -> None:
     if d.cargo_id:
-        obter(ctx.db, ctx.tenant_id, Cargo, d.cargo_id, "Cargo")
+        obter(ctx.db, ctx.tenant_id, Cargo, d.cargo_id, "Categoria do profissional")
     if d.gestor_id:
         usuario_do_escritorio(ctx.db, ctx.tenant_id, d.gestor_id, rotulo="Gestor")
     if d.salario_min is not None and d.salario_max is not None and d.salario_max < d.salario_min:

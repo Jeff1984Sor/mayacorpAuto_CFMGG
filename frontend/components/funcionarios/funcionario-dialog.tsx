@@ -206,7 +206,7 @@ function NovoCargoInline({ onCriado }: { onCriado: (c: CargoOut) => void }) {
   const criar = useMutation({
     mutationFn: () => api.post<CargoOut>("/config/cargos", { nome: nome.trim(), ordem: 0, ativo: true }),
     onSuccess: (c) => {
-      toast.success(`Cargo “${c.nome}” criado`);
+      toast.success(`Categoria “${c.nome}” criada`);
       qc.invalidateQueries({ queryKey: ["cargos"] });
       onCriado(c);
       setNome("");
@@ -216,13 +216,13 @@ function NovoCargoInline({ onCriado }: { onCriado: (c: CargoOut) => void }) {
   if (!aberto)
     return (
       <button type="button" onClick={() => setAberto(true)} className="inline-flex items-center gap-1 text-xs font-medium text-info-ink hover:underline">
-        <Plus className="size-3" /> Novo cargo
+        <Plus className="size-3" /> Nova categoria
       </button>
     );
   return (
     <div className="flex items-center gap-1.5">
       <Input
-        aria-label="Nome do novo cargo"
+        aria-label="Nome da nova categoria"
         value={nome}
         onChange={(e) => setNome(e.target.value)}
         placeholder="ex.: Advogado sênior"
@@ -236,7 +236,7 @@ function NovoCargoInline({ onCriado }: { onCriado: (c: CargoOut) => void }) {
           if (e.key === "Escape") setAberto(false);
         }}
       />
-      <Button type="button" size="icon-sm" disabled={nome.trim().length < 2 || criar.isPending} onClick={() => criar.mutate()} aria-label="Criar cargo">
+      <Button type="button" size="icon-sm" disabled={nome.trim().length < 2 || criar.isPending} onClick={() => criar.mutate()} aria-label="Criar categoria">
         {criar.isPending ? <Loader2 className="animate-spin" /> : <Check />}
       </Button>
       <Button type="button" variant="ghost" size="icon-sm" onClick={() => setAberto(false)} aria-label="Cancelar">
@@ -398,7 +398,7 @@ export function FuncionarioDialog({
               <div className="min-w-0 flex-1 pb-0.5">
                 <DialogTitle className="truncate text-lg">{f.nome.trim() || (usuario ? usuario.nome : "Novo profissional")}</DialogTitle>
                 <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span>{cargo?.nome ?? "Sem cargo"}</span>
+                  <span>{cargo?.nome ?? "Sem categoria"}</span>
                   {f.oab && <span className="font-mono text-xs">OAB {f.oab}</span>}
                   {f.acesso_sistema ? (
                     <PerfilBadge nome={perfil?.nome ?? usuario?.perfil_acesso_nome} cor={perfil?.cor ?? usuario?.perfil_acesso_cor} className="h-5 text-[11px]" />
@@ -440,16 +440,16 @@ export function FuncionarioDialog({
               </div>
             </Secao>
 
-            <Secao id="func-sec-cargo" icone={BriefcaseBusiness} titulo="Cargo e OAB" descricao="O cargo define o valor/hora nas tabelas de preço.">
+            <Secao id="func-sec-cargo" icone={BriefcaseBusiness} titulo="Categoria e OAB" descricao="A categoria define o valor/hora nas tabelas de preço.">
               <div className="grid gap-4 sm:grid-cols-6">
                 <Field
-                  label="Cargo"
+                  label="Categoria do profissional"
                   htmlFor="func-cargo_id"
                   className="sm:col-span-4"
                   dica={<NovoCargoInline onCriado={(c) => set("cargo_id", c.id)} />}
                 >
                   <NativeSelect id="func-cargo_id" value={f.cargo_id ?? ""} onChange={(e) => set("cargo_id", e.target.value ? Number(e.target.value) : null)}>
-                    <option value="">Sem cargo</option>
+                    <option value="">Sem categoria</option>
                     {cargos.data
                       ?.filter((c) => c.ativo || c.id === f.cargo_id)
                       .map((c) => (
@@ -466,7 +466,7 @@ export function FuncionarioDialog({
               </div>
               {!f.cargo_id && (
                 <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning-ink">
-                  Sem cargo, as horas lançadas por esta pessoa não têm valor/hora nas regras por hora.
+                  Sem categoria, as horas lançadas por esta pessoa não têm valor/hora nas regras por hora.
                 </p>
               )}
             </Secao>

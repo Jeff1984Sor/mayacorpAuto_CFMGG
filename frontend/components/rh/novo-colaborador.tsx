@@ -93,7 +93,7 @@ export function NovoColaboradorDialog({
         <Field label="Admissão">
           <Input type="date" value={f.data_admissao} onChange={(e) => setF({ ...f, data_admissao: e.target.value })} />
         </Field>
-        <Field label="Cargo">
+        <Field label="Categoria do profissional">
           <NativeSelect value={f.cargo_id} onChange={(e) => setF({ ...f, cargo_id: e.target.value })}>
             <option value="">—</option>
             {op.data?.cargos.map((c) => (

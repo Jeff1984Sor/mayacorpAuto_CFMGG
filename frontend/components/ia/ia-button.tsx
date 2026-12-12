@@ -38,7 +38,7 @@ export const IaButtonVisual = forwardRef<
 
 function AvisoIADesativada({ children, tamanho, className }: { children: React.ReactNode; tamanho?: Tamanho; className?: string }) {
   const { usuario } = useAuth();
-  const gerencia = !!usuario?.equipe_mayacorp;
+  const gerencia = !!usuario?.painel_mayacorp;
   return (
     <Popover>
       <PopoverTrigger render={<IaButtonVisual tamanho={tamanho} className={cn("opacity-80", className)} />}>{children}</PopoverTrigger>

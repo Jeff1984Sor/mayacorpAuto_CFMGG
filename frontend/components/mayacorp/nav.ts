@@ -80,7 +80,7 @@ export interface NavItem {
   /** Contador ao vivo exibido no item (ex.: mensagens não lidas). */
   badge?: "comunicador" | "revisoes" | "tarefas";
   atalho?: string;
-  /** Só para a equipe MayaCorp (ex.: chave da IA). */
+  /** Só para a equipe MayaCorp . */
   equipe?: boolean;
   /** Só no admin MayaCorp (clientes, planos, contratos). */
   painel?: boolean;
@@ -226,7 +226,7 @@ export const NAV: NavGrupo[] = [
       { label: "Certificado digital", href: "/configuracoes/certificado", icone: KeyRound, permissao: "cfg_certificado.ver" },
       { label: "Profissionais", href: "/configuracoes/usuarios", icone: Users, permissao: "cfg_profissionais.ver" },
       { label: "Perfis de acesso", href: "/configuracoes/perfis", icone: ShieldCheck, permissao: "cfg_perfis.ver" },
-      { label: "Inteligência Artificial", href: "/configuracoes/ia", icone: Sparkles, equipe: true },
+      { label: "Inteligência Artificial", href: "/configuracoes/ia", icone: Sparkles, painel: true },
       { label: "Automações", href: "/configuracoes/automacoes", icone: Workflow, permissao: "cfg_automacoes.ver" },
       { label: "Prefeitura", href: "/configuracoes/prefeitura", icone: Landmark, permissao: "cfg_prefeitura.ver" },
       { label: "Faturamento", href: "/configuracoes/faturamento", icone: BadgeDollarSign, permissao: "cfg_faturamento.ver" },

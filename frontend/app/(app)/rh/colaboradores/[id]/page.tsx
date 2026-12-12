@@ -125,7 +125,7 @@ export default function FichaColaboradorPage() {
     { k: "uf", label: "UF", tipo: "select", opcoes: UFS, span: 1 },
   ];
   const contrato: Campo[] = [
-    { k: "cargo_id", label: "Cargo", tipo: "select", opcoes: opcoes?.cargos, exibir: (x) => x.cargo_nome },
+    { k: "cargo_id", label: "Categoria do profissional", tipo: "select", opcoes: opcoes?.cargos, exibir: (x) => x.cargo_nome },
     { k: "departamento", label: "Departamento" },
     { k: "tipo_contrato", label: "Tipo de contrato", tipo: "select", opcoes: opcoes?.tipos_contrato },
     { k: "data_admissao", label: "Admissão", tipo: "data" },
@@ -179,7 +179,7 @@ export default function FichaColaboradorPage() {
             <span className="min-w-0">
               <span className="block truncate">{c.nome}</span>
               <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-normal text-muted-foreground">
-                {[c.cargo_nome, c.departamento].filter(Boolean).join(" · ") || "Sem cargo"}
+                {[c.cargo_nome, c.departamento].filter(Boolean).join(" · ") || "Sem categoria"}
                 {c.tipo_contrato && <Pill tom="neutral">{ROTULO_CONTRATO[c.tipo_contrato]}</Pill>}
                 {c.ativo ? <Pill tom="success">Ativo</Pill> : <Pill tom="neutral">Desligado {c.data_demissao ? `em ${data(c.data_demissao)}` : ""}</Pill>}
                 {c.acesso_sistema && <Pill tom="brand">Acessa o sistema</Pill>}

@@ -629,7 +629,7 @@ export function CasoDialog({
                       <Field
                         label={usaContrato ? "Tabela de preço (vazio = a do contrato)" : "Tabela de preço (vazio = a do cliente)"}
                         htmlFor="caso-tabela"
-                        dica="Define o valor/hora de cada cargo nas regras por hora."
+                        dica="Define o valor/hora de cada categoria de profissional nas regras por hora."
                         className="sm:col-span-6"
                       >
                         <TabelaPrecoSelect id="caso-tabela" valor={f.tabela_preco_id} onChange={(v) => set("tabela_preco_id", v)} vazio={usaContrato ? "A do contrato" : "A do cliente"} />

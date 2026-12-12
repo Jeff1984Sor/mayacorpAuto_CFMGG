@@ -43,7 +43,7 @@ class PerfilAcesso(Base, Timestamped):
 
 
 class Cargo(Base, Timestamped):
-    """Cargo do funcionário (Sócio, Advogado Sênior, Estagiário...). É a categoria usada nas tabelas de preço."""
+    """Categoria do profissional, o nome que aparece na tela (Sócio, Advogado Sênior, Estagiário...). É a categoria usada nas tabelas de preço."""
 
     __tablename__ = "cargo"
 

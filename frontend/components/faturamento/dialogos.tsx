@@ -49,7 +49,7 @@ export function useProfissionais(enabled = true) {
   });
 }
 
-/** Select de tabela de preço (valor/hora por cargo). */
+/** Select de tabela de preço (valor/hora por categoria do profissional). */
 export function TabelaPrecoSelect({
   id,
   valor,
@@ -83,7 +83,7 @@ export function TabelaPrecoSelect({
 
 const dicaTabela = (
   <>
-    Define o valor/hora de cada cargo nas regras por hora.{" "}
+    Define o valor/hora de cada categoria de profissional nas regras por hora.{" "}
     <Link
       href="/configuracoes/faturamento"
       className="text-info-ink hover:underline"
