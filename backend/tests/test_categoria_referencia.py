@@ -422,3 +422,60 @@ def test_importa_casos_e_o_excluido_so_aparece_no_cliente(cliente):  # noqa: F81
     assert pendentes() == 0 and numeros(tomador_id=cli_id, status="excluido") == {95001, 95004}
     assert cliente.put(f"/api/faturamento/casos/{aberto}", headers=h, json={**corpo, "status": "aberto"}).status_code == 200
     assert pendentes() == 1
+
+
+CAB_HORA = ("cdPlanilhaHoras\tcdCliente\tcdContrato\tcdProcesso\tcdFuncionarioBeneficiario\tdsTitulo\tdtLancamento\tdtExecucao\t"
+            "nrQtdMinutos\tdsDescricao\n")
+
+
+def test_importa_horas_no_caso_do_contrato(cliente):  # noqa: F811
+    from app.modules.faturamento.models import Caso, Timesheet
+
+    h = _login(cliente)
+    cli_id = cliente.post("/api/nfse/tomadores", headers=h, json={"tipo": "PJ", "nome": "Refh Cliente"}).json()["id"]
+    ks = [cliente.post("/api/faturamento/contratos", headers=h, json={"tomador_id": cli_id, "nome": f"Refh {n}"}).json()["id"] for n in (1, 2)]
+    linha = "{}\t9601\t{}\t{}\t9655\tRefh título\t2022-04-09 13:49:47.157\t2022-04-06 00:00:00.000\t{}\tRefh reunião\n"
+    with SessionLocal() as db:
+        t = db.get(Contrato, ks[0]).tenant_id
+        ana = Usuario(tenant_id=t, nome="Refh Ana", email="refh.ana@x.com.br", ativo=False)
+        casos = [Caso(tenant_id=t, numero=96000 + n, contrato_id=k, titulo=f"Refh caso {n}") for n, k in enumerate((ks[0], ks[1], ks[1]), start=1)]
+        db.add_all([ana, *casos])
+        db.flush()
+        for e, c, rid in (("cliente", "9601", cli_id), ("contrato", "9611", ks[0]), ("contrato", "9612", ks[1]), ("usuario", "9655", ana.id),
+                          *(("caso", str(c.numero), c.id) for c in casos)):
+            db.add(MigReferencia(tenant_id=t, entidade=e, chave=c, registro_id=rid))
+        db.flush()
+        arq = CAB_HORA + linha.format(1, 9611, "", 30) + linha.format(2, 9612, 96002, 85) + linha.format(3, 9612, "", 50)
+        r = cadastros.importar_horas(db, t, cadastros.ler_horas(arq))
+        assert r.novas == 2 and len(r.ressalvas) == 1 and "1 lançamentos (50 minutos) NÃO importados: contrato 9612 tem 2 casos" in r.ressalvas[0]
+        a, b = db.scalars(select(Timesheet).where(Timesheet.profissional_id == ana.id).order_by(Timesheet.minutos))
+        assert (a.caso_id, a.data, a.minutos, a.descricao, a.faturavel) == (casos[0].id, date(2022, 4, 6), 30, "Refh reunião", True)
+        assert b.caso_id == casos[1].id and a.criado_em.isoformat().startswith("2022-04-09T13:49:47")
+        # o código do caso chega depois: entra a que faltava e acerta a que estava em outro caso
+        r = cadastros.importar_horas(db, t, cadastros.ler_horas(CAB_HORA + linha.format(1, 9611, "", 30) + linha.format(2, 9612, 96003, 85)
+                                                                + linha.format(3, 9612, 96003, 50)))
+        assert (r.novas, r.ligadas, r.iguais) == (1, 1, 1) and b.caso_id == casos[2].id
+        # caso que mudou de contrato no mesmo cliente: a hora segue o caso
+        r = cadastros.importar_horas(db, t, cadastros.ler_horas(CAB_HORA + linha.format(4, 9611, 96003, 20)))
+        assert r.novas == 1 and r.ressalvas[0].startswith("1 lançamentos seguem o contrato atual do caso")
+        assert cadastros.importar_horas(db, t, cadastros.ler_horas(CAB_HORA + linha.format(5, 9611, 99999, 20))).novas == 0
+        db.rollback()
+    for ruim in (linha.format(1, 9611, "", 0), linha.format(1, 9611, "", 30) * 2):
+        with pytest.raises(cadastros.CadastroInvalido):
+            cadastros.ler_horas(CAB_HORA + ruim)
+
+
+def test_timesheet_soma_o_periodo_inteiro_mesmo_com_a_lista_cortada(cliente, monkeypatch):  # noqa: F811
+    from app.modules.faturamento import timesheet as central
+
+    h = _login(cliente)
+    cli_id = cliente.post("/api/nfse/tomadores", headers=h, json={"tipo": "PJ", "nome": "Refl Cliente"}).json()["id"]
+    k = cliente.post("/api/faturamento/contratos", headers=h, json={"tomador_id": cli_id, "nome": "Refl"}).json()["id"]
+    c = cliente.post(f"/api/faturamento/contratos/{k}/casos", headers=h, json={"titulo": "Refl caso", "tipo_caso": "consultivo"}).json()["id"]
+    for dia in ("2025-01-02", "2025-01-20", "2025-01-21", "2025-01-22"):
+        assert cliente.post(f"/api/faturamento/casos/{c}/timesheet", headers=h,
+                            json={"data": dia, "minutos": 60, "descricao": "Refl hora"}).status_code == 201
+    monkeypatch.setattr(central, "MAX_ITENS", 2)
+    r = cliente.get("/api/faturamento/timesheet", headers=h, params={"de": "2025-01-01", "ate": "2025-01-31", "caso_id": c}).json()
+    assert (r["resumo"]["lancamentos"], r["resumo"]["minutos"]) == (4, 240)
+    assert [x["data"] for x in r["itens"]] == ["2025-01-22", "2025-01-21", "2025-01-02"]  # as últimas e a 1ª semana

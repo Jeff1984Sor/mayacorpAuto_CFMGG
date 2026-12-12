@@ -381,21 +381,23 @@ def garantir_contrato_do_cliente(tid: int, ctx: Operador):
 
 # ================================================================ casos
 def _caso_out(ctx, c: Caso, ficha: bool = True, lote: dict | None = None) -> CasoOut:
-    resp = ctx.db.get(Usuario, c.responsavel_id) if c.responsavel_id else None
+    resp = None if lote is not None or not c.responsavel_id else ctx.db.get(Usuario, c.responsavel_id)
+    resp_nome = lote["usuarios"].get(c.responsavel_id) if lote is not None else resp.nome if resp else None
+    tabela_id = c.tabela_preco_id or c.contrato.tabela_preco_id
     n = regras_caso.numeros(ctx.db, [c.id]) if lote is None else lote["numeros"]
     min_pend, desp = n["min_pendentes"].get(c.id) or 0, n["desp_pendentes"].get(c.id) or 0
     return CasoOut(
         id=c.id, numero=c.numero, contrato_id=c.contrato_id, contrato_nome=c.contrato.nome, contrato_numero=c.contrato.numero,
         tomador_id=c.contrato.tomador_id, tomador_nome=c.contrato.tomador.nome if c.contrato.tomador else "",
         titulo=c.titulo, descricao=c.descricao, numero_processo=c.numero_processo, parte_contraria=c.parte_contraria,
-        responsavel_id=c.responsavel_id, responsavel_nome=resp.nome if resp else None, status=c.status,
+        responsavel_id=c.responsavel_id, responsavel_nome=resp_nome, status=c.status,
         tipo=c.tipo, tipo_nome=ROTULO_TIPO_CASO.get(c.tipo) if c.tipo else None,
         area_id=c.area_id, area_nome=c.area.nome if c.area else None, area_cor=c.area.cor if c.area else None, polo=c.polo,
         instancia=c.instancia, instancia_nome=INSTANCIAS.get(c.instancia or ""), tribunal=c.tribunal, vara=c.vara, comarca=c.comarca, valor_causa=c.valor_causa, data_distribuicao=c.data_distribuicao,
         campos=c.campos or {}, qtd_anexos=n["anexos"].get(c.id, 0), qtd_andamentos=n["andamentos"].get(c.id, 0),
         qtd_tarefas_abertas=n["tarefas"].get(c.id, 0),
         tabela_preco_id=c.tabela_preco_id,
-        tabela_preco_efetiva=(t.nome if (t := ctx.db.get(TabelaPreco, c.tabela_preco_id or c.contrato.tabela_preco_id or 0)) else None),
+        tabela_preco_efetiva=(t.nome if tabela_id and (t := ctx.db.get(TabelaPreco, tabela_id)) else None),
         data_abertura=c.data_abertura, data_encerramento=c.data_encerramento,
         tem_regra_propria=bool(n["regras"].get(c.id)),
         horas_pendentes=(Decimal(min_pend) / 60).quantize(Decimal("0.01")), despesas_pendentes=Decimal(desp),

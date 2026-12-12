@@ -11,8 +11,10 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import or_, select
+from sqlalchemy.orm import selectinload
 
 from app.core.deps import Ctx
+from app.core.models import Usuario
 from app.modules.faturamento import service
 from app.modules.faturamento.models import Caso, Contrato, FaturaItem, Timesheet
 
@@ -39,6 +41,9 @@ class LinhaTimesheet(BaseModel):
     cliente_nome: str
     valor_hora: Decimal | None
     valor: Decimal | None  # estimado (tabela de preço × cargo), ou o faturado
+
+
+MAX_ITENS = 5000  # lançamentos devolvidos à tela; os totais são sempre do período inteiro
 
 
 class TimesheetCentralOut(BaseModel):
@@ -76,7 +81,9 @@ def _consulta(ctx, de, ate, profissional_id, minhas, caso_id, contrato_id, tomad
         sel = sel.where(Timesheet.fatura_item_id.is_(None), Timesheet.faturavel)
     if q:
         sel = sel.where(or_(Timesheet.descricao.ilike(f"%{q}%"), Caso.titulo.ilike(f"%{q}%"), Contrato.nome.ilike(f"%{q}%")))
-    return list(ctx.db.scalars(sel.order_by(Timesheet.data.desc(), Timesheet.id.desc()).limit(5000)))
+    return list(ctx.db.scalars(sel.order_by(Timesheet.data.desc(), Timesheet.id.desc())
+                               .options(selectinload(Timesheet.profissional).selectinload(Usuario.cargo),
+                                        selectinload(Timesheet.caso).selectinload(Caso.contrato).selectinload(Contrato.tomador))))
 
 
 def _linhas(ctx, registros: list[Timesheet]) -> list[LinhaTimesheet]:
@@ -152,8 +159,9 @@ def timesheet_central(ctx: Ctx, de: date | None = None, ate: date | None = None,
     por_dia: dict = defaultdict(int)
     for x in linhas:
         por_dia[x.data.isoformat()] += x.minutos
+    fim_semana = de + timedelta(days=6)  # a visão Semana mostra os 7 primeiros dias: eles vão sempre
     return TimesheetCentralOut(
-        itens=linhas, resumo=resumo,
+        itens=linhas[:MAX_ITENS] + [x for x in linhas[MAX_ITENS:] if x.data <= fim_semana], resumo=resumo,
         por_profissional=agrupar(lambda x: x.profissional_id, lambda x: x.profissional_nome),
         por_cliente=agrupar(lambda x: x.cliente_id, lambda x: x.cliente_nome),
         por_dia=[{"data": d, "minutos": m} for d, m in sorted(por_dia.items())])

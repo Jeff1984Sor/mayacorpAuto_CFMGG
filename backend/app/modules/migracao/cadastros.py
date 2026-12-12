@@ -1,12 +1,12 @@
-"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais, clientes, áreas, contratos e casos).
+"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais, clientes, áreas, contratos, casos e horas).
 
     uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
         [--profissionais <arq>] [--clientes <arq>] [--areas <arq> [--so-estas-areas]]
         [--contratos <arq> [--sem-emissora]] [--revisores <arq>] [--pagadores <arq>]
-        [--casos <arq>]
+        [--casos <arq>] [--horas <arq>]
         [--dry-run]
 
-O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente`, `area`, `contrato` e `caso`, chave = código): é por ele
+O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente`, `area`, `contrato`, `caso` e `hora`, chave = código): é por ele
 que os próximos arquivos (contratos, casos, horas) acham o registro. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
 escritório já tenha definido."""
 
@@ -16,9 +16,10 @@ import hashlib
 import io
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -30,7 +31,15 @@ from app.core.models import Cargo, Usuario
 from app.core.schemas import LOGIN_RE
 from app.modules.faturamento import casos as regras_caso
 from app.modules.faturamento import contrato_cobranca, listas
-from app.modules.faturamento.models import AreaAtuacao, Caso, Contrato, StatusCaso, TabelaPreco, TabelaPrecoItem
+from app.modules.faturamento.models import (
+    AreaAtuacao,
+    Caso,
+    Contrato,
+    StatusCaso,
+    TabelaPreco,
+    TabelaPrecoItem,
+    Timesheet,
+)
 from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh import service as rh
@@ -912,6 +921,112 @@ def importar_casos(db: Session, tenant_id: int, origem: list[CasoOrigem]) -> Res
     return r
 
 
+# ---------------------------------------------------------------- horas
+COLUNAS_HORA = ("cdplanilhahoras", "cdcliente", "cdcontrato", "cdfuncionariobeneficiario", "dstitulo", "dtlancamento", "dtexecucao",
+                "nrqtdminutos", "dsdescricao")
+FUSO = ZoneInfo("America/Sao_Paulo")
+
+
+@dataclass
+class HoraOrigem:
+    codigo: str
+    cliente: str
+    contrato: str
+    caso: str  # vazio: o contrato precisa ter um caso só
+    profissional: str
+    titulo: str
+    lancada: datetime
+    dia: date
+    minutos: int
+    descricao: str
+
+
+def ler_horas(conteudo: str) -> list[HoraOrigem]:
+    linhas = _celulas(conteudo)
+    cab = [chave_nome(c) for c in linhas[0]] if linhas else []
+    if falta := [c for c in COLUNAS_HORA if c not in cab]:
+        raise CadastroInvalido(f"Faltam colunas: {', '.join(falta)}.")
+    saida: dict[str, HoraOrigem] = {}
+    for n, ln in enumerate(linhas[1:], start=2):
+        if not any(c.strip() for c in ln):
+            continue
+        if len(ln) != len(cab):
+            raise CadastroInvalido(f"Linha {n}: {len(ln)} colunas, o cabeçalho tem {len(cab)}.")
+        x = {k: "" if v.strip().upper() in ("NULL", "NONE") else v.strip() for k, v in zip(cab, ln, strict=True)}
+        cod, minutos = x["cdplanilhahoras"], x["nrqtdminutos"]
+        if not cod.isdigit() or cod in saida or not x["dsdescricao"] or not minutos.isdigit() or not 0 < int(minutos) <= 1440:
+            raise CadastroInvalido(f"Linha {n}: código (vazio ou repetido), descrição ou minutos inválidos.")
+        try:
+            lancada, dia = datetime.fromisoformat(x["dtlancamento"]), datetime.fromisoformat(x["dtexecucao"]).date()
+        except ValueError as e:
+            raise CadastroInvalido(f"Linha {n}: data inválida.") from e
+        saida[cod] = HoraOrigem(codigo=cod, cliente=x["cdcliente"], contrato=x["cdcontrato"], caso=x.get("cdprocesso", ""),
+                                profissional=x["cdfuncionariobeneficiario"], titulo=x["dstitulo"], lancada=lancada.replace(tzinfo=FUSO),
+                                dia=dia, minutos=int(minutos), descricao=x["dsdescricao"])
+    if not saida:
+        raise CadastroInvalido("Nenhuma hora no arquivo.")
+    return list(saida.values())
+
+
+def importar_horas(db: Session, tenant_id: int, origem: list[HoraOrigem]) -> Resultado:
+    """Não dá commit. A hora entra no caso informado (cdProcesso) ou, sem ele, no único caso do contrato; contrato com mais
+    de um caso fica de fora até o código do caso vir. O caso informado manda: se ele mudou de contrato depois (no mesmo
+    cliente), a hora vai com ele. Rodar de novo com o código do caso acerta a hora que estava em outro,
+    se ela ainda não foi faturada. Não passa pelo período de lançamento. O título da origem fica em `dados`."""
+    r = Resultado()
+    refs = {(x.entidade, x.chave): x.registro_id for x in db.scalars(select(MigReferencia).where(
+        MigReferencia.tenant_id == tenant_id, MigReferencia.entidade.in_(("cliente", "usuario", "contrato", "caso", "hora"))))}
+    contratos = {c.id: c.tomador_id for c in db.scalars(select(Contrato).where(Contrato.tenant_id == tenant_id))}
+    do_contrato: dict[int, list[int]] = {}
+    casos: dict[int, int] = {}
+    for caso_id, contrato_id in db.execute(select(Caso.id, Caso.contrato_id).where(Caso.tenant_id == tenant_id)):
+        do_contrato.setdefault(contrato_id, []).append(caso_id)
+        casos[caso_id] = contrato_id
+    fora: dict[str, list[HoraOrigem]] = {}
+    mudou = 0
+    novas: list[tuple[HoraOrigem, Timesheet]] = []
+    for o in origem:
+        contrato = refs.get(("contrato", o.contrato), 0)
+        pessoa = refs.get(("usuario", o.profissional))
+        do_caso = [refs.get(("caso", o.caso), 0)] if o.caso else do_contrato.get(contrato, [])
+        if contrato not in contratos or contratos[contrato] != refs.get(("cliente", o.cliente)):
+            motivo = f"contrato {o.contrato} não importado ou de outro cliente"
+        elif pessoa is None:
+            motivo = f"profissional {o.profissional} não cadastrado"
+        elif o.caso and contratos.get(casos.get(do_caso[0], 0)) != contratos[contrato]:
+            motivo = f"caso {o.caso} não importado ou de outro cliente"
+        elif len(do_caso) != 1:
+            motivo = f"contrato {o.contrato} tem {len(do_caso)} casos: falta o código do caso"
+        else:
+            motivo = None
+        if motivo:
+            fora.setdefault(motivo, []).append(o)
+            continue
+        mudou += casos[do_caso[0]] != contrato
+        if (ja := refs.get(("hora", o.codigo))) is not None:
+            t = db.get(Timesheet, ja) if o.caso else None
+            if t is not None and t.caso_id != do_caso[0] and t.fatura_item_id is None:
+                t.caso_id = do_caso[0]
+                r.ligadas += 1
+            else:
+                r.iguais += 1
+            continue
+        novas.append((o, Timesheet(tenant_id=tenant_id, caso_id=do_caso[0], profissional_id=pessoa, data=o.dia, minutos=o.minutos,
+                                   descricao=o.descricao, faturavel=True, criado_em=o.lancada, atualizado_em=o.lancada)))
+    db.add_all([t for _, t in novas])
+    db.flush()
+    db.add_all([MigReferencia(tenant_id=tenant_id, entidade="hora", chave=o.codigo, registro_id=t.id,
+                              dados={"cliente": o.cliente, "contrato": o.contrato, "caso": o.caso or None, "titulo": o.titulo or None})
+                for o, t in novas])
+    db.flush()
+    r.novas = len(novas)
+    r.linhas.append(f"{sum(o.minutos for o, _ in novas)} minutos gravados")
+    if mudou:
+        r.ressalvas.append(f"{mudou} lançamentos seguem o contrato atual do caso, que mudou depois de lançados (o de origem fica em `dados`)")
+    r.ressalvas += [f"{len(hs)} lançamentos ({sum(h.minutos for h in hs)} minutos) NÃO importados: {m}" for m, hs in fora.items()]
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
@@ -932,10 +1047,12 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--revisores", help="revisores dos contratos: cdContratoRevisor, cdContrato e cdFuncionario, com cabeçalho")
     ap.add_argument("--pagadores", help="pagadores dos contratos: cdContrato, cdPagador (código do cliente) e vlPctParticipacao, com cabeçalho")
     ap.add_argument("--casos", help="casos da origem, com cabeçalho (cdProcesso, dsTitulo, cdCliente, cdContrato, tipo, dtCriacao, cdArea, cdResponsavel, nrSituacao)")
+    ap.add_argument("--horas", help="horas lançadas, com cabeçalho (cdPlanilhaHoras, cdCliente, cdContrato, cdProcesso (opcional), cdFuncionarioBeneficiario, "
+                                    "dsTitulo, dtLancamento, dtExecucao, nrQtdMinutos, dsDescricao)")
     a = ap.parse_args(argv)
     if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas or a.contratos or a.revisores or a.pagadores
-            or a.casos):
-        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas, --contratos, --revisores, --pagadores e/ou --casos")
+            or a.casos or a.horas):
+        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas, --contratos, --revisores, --pagadores, --casos e/ou --horas")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -969,6 +1086,8 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
                 feitos.append(("pagadores", importar_pagadores(db, t, ler_pagadores(Path(a.pagadores).read_text(encoding="utf-8")))))
             if a.casos:
                 feitos.append(("casos", importar_casos(db, t, ler_casos(Path(a.casos).read_text(encoding="utf-8")))))
+            if a.horas:
+                feitos.append(("horas", importar_horas(db, t, ler_horas(Path(a.horas).read_text(encoding="utf-8")))))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e

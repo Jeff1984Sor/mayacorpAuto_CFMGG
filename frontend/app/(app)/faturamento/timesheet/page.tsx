@@ -621,6 +621,12 @@ function TimesheetCentral() {
                 </section>
               ) : (
                 <div className="space-y-4">
+                  {r && r.lancamentos > (q.data?.itens.length ?? 0) && (
+                    <p className="text-xs text-muted-foreground">
+                      O período tem {r.lancamentos.toLocaleString("pt-BR")} lançamentos: os totais são do período inteiro, mas a lista mostra só uma parte. Reduza o
+                      período ou use os filtros para ver os outros.
+                    </p>
+                  )}
                   {porDia.map(([dia, ls]) => (
                     <section key={dia} className="card-surface overflow-hidden" aria-label={dia}>
                       <header className="flex items-center gap-2 border-b bg-muted/30 px-4 py-2">
