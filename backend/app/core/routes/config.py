@@ -354,7 +354,10 @@ def listar_cargos(ctx: Ctx):
 
     qtd = dict(ctx.db.execute(select(Usuario.cargo_id, func.count()).where(Usuario.tenant_id == ctx.tenant_id, Usuario.ativo)
                               .group_by(Usuario.cargo_id)).all())
-    return [CargoOut(id=c.id, nome=c.nome, ordem=c.ordem, ativo=c.ativo, qtd_funcionarios=qtd.get(c.id, 0))
+    # a lista é livre (campos de escolha); o valor, não
+    ve_valor = ctx.pode("cfg_faturamento.ver") or ctx.pode("cfg_profissionais.ver")
+    return [CargoOut(id=c.id, nome=c.nome, ordem=c.ordem, ativo=c.ativo, qtd_funcionarios=qtd.get(c.id, 0),
+                     valor_referencia=c.valor_referencia if ve_valor else None)
             for c in ctx.db.scalars(select(Cargo).where(Cargo.tenant_id == ctx.tenant_id).order_by(Cargo.ordem, Cargo.nome))]
 
 
@@ -372,9 +375,14 @@ def criar_cargo(dados: CargoIn, ctx: Admin):
 def alterar_cargo(cid: int, dados: CargoIn, ctx: Admin):
     _checar_cargo(ctx, cid)
     c = ctx.db.get(Cargo, cid)
-    for k, v in dados.model_dump().items():
+    antes = {"nome": c.nome, "valor_referencia": str(c.valor_referencia) if c.valor_referencia is not None else None}
+    mudancas = dados.model_dump()
+    if "valor_referencia" not in dados.model_fields_set:  # quem não manda o valor não apaga o que existe
+        mudancas.pop("valor_referencia")
+    for k, v in mudancas.items():
         setattr(c, k, v)
-    ctx.auditar("cargo.alterar", "cargo", c.id, descricao=c.nome)
+    ctx.auditar("cargo.alterar", "cargo", c.id, descricao=c.nome, antes=antes,
+                depois={"nome": c.nome, "valor_referencia": str(c.valor_referencia) if c.valor_referencia is not None else None})
     ctx.db.commit()
     return CargoOut.model_validate(c)
 

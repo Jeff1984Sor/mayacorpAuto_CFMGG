@@ -14,6 +14,8 @@ export type StatusRevisao = "em_revisao" | "faturada" | "descartada";
 export interface CargoOut {
   id: number;
   nome: string;
+  /** R$/hora sugerido nas tabelas de preço novas (vazio para quem não pode ver) */
+  valor_referencia: string | null;
   ordem: number;
   ativo: boolean;
   qtd_funcionarios: number;

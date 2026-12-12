@@ -34,11 +34,40 @@ const paraApi = (s: string) => String(toNum(s.replace(/\./g, "").replace(",", ".
 const valido = (s: string) => /^\d{1,3}(\.?\d{3})*(,\d{1,2})?$|^\d+(,\d{1,2})?$/.test(s.trim());
 
 // ---------------------------------------------------------------- cargos
+/** R$/hora de referência da categoria (opcional). */
+function CampoValor({ valor, onChange, rotulo, onEscape, className }: { valor: string; onChange: (v: string) => void; rotulo: string; onEscape?: () => void; className?: string }) {
+  return (
+    <div className="relative w-36 shrink-0">
+      <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-muted-foreground">R$</span>
+      <Input
+        aria-label={rotulo}
+        title={rotulo}
+        inputMode="decimal"
+        value={valor}
+        onChange={(e) => onChange(e.target.value.replace(/[^\d,.]/g, ""))}
+        onBlur={() => valor.trim() && valido(valor) && onChange(paraBr(paraApi(valor)))}
+        onKeyDown={(e) => e.key === "Escape" && onEscape?.()}
+        placeholder="0,00"
+        aria-invalid={!!valor.trim() && !valido(valor)}
+        className={cn("pr-8 pl-8 text-right font-mono", className)}
+      />
+      <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">/h</span>
+    </div>
+  );
+}
+
 function Cargos() {
   const qc = useQueryClient();
   const cargos = useQuery({ queryKey: ["cargos"], queryFn: () => api.get<CargoOut[]>("/config/cargos") });
   const [novo, setNovo] = useState("");
-  const [editando, setEditando] = useState<{ id: number; nome: string } | null>(null);
+  const [novoValor, setNovoValor] = useState("");
+  const [editando, setEditando] = useState<{ id: number; nome: string; valor: string } | null>(null);
+  const editar = (c: CargoOut) => setEditando({ id: c.id, nome: c.nome, valor: c.valor_referencia != null ? paraBr(c.valor_referencia) : "" });
+  const valorOk = (v: string) => {
+    if (!v.trim() || valido(v)) return true;
+    toast.error("Valor de referência inválido. Use o formato 450,00.");
+    return false;
+  };
   const [excluir, setExcluir] = useState<CargoOut | null>(null);
   const invalidar = () => {
     qc.invalidateQueries({ queryKey: ["cargos"] });
@@ -47,15 +76,16 @@ function Cargos() {
   };
   const lista = cargos.data ?? [];
   const criar = useMutation({
-    mutationFn: () => api.post<CargoOut>("/config/cargos", { nome: novo.trim(), ordem: (lista.at(-1)?.ordem ?? 0) + 1, ativo: true }),
+    mutationFn: () => api.post<CargoOut>("/config/cargos", { nome: novo.trim(), valor_referencia: novoValor.trim() ? paraApi(novoValor) : null, ordem: (lista.at(-1)?.ordem ?? 0) + 1, ativo: true }),
     onSuccess: (c) => {
       toast.success(`Categoria “${c.nome}” criada`);
       setNovo("");
+      setNovoValor("");
       invalidar();
     },
   });
   const salvar = useMutation({
-    mutationFn: (c: CargoOut) => api.put<CargoOut>(`/config/cargos/${c.id}`, { nome: c.nome, ordem: c.ordem, ativo: c.ativo }),
+    mutationFn: (c: CargoOut) => api.put<CargoOut>(`/config/cargos/${c.id}`, { nome: c.nome, valor_referencia: c.valor_referencia, ordem: c.ordem, ativo: c.ativo }),
     onSuccess: () => {
       setEditando(null);
       invalidar();
@@ -91,18 +121,19 @@ function Cargos() {
           <h2 id="cargos-t" className="font-semibold">
             Categorias do profissional
           </h2>
-          <p className="text-sm text-muted-foreground">Sócio, Advogado, Estagiário… As tabelas de preço dão um valor/hora por categoria.</p>
+          <p className="text-sm text-muted-foreground">Sócio, Advogado, Estagiário… O valor de referência (R$/hora) é opcional e já vem preenchido ao criar uma tabela de preço; quem define a cobrança é a tabela.</p>
         </div>
       </header>
       <form
-        className="flex gap-2 border-b bg-muted/30 p-3"
+        className="flex flex-wrap gap-2 border-b bg-muted/30 p-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (novo.trim().length >= 2) criar.mutate();
+          if (novo.trim().length >= 2 && valorOk(novoValor)) criar.mutate();
         }}
       >
-        <Input aria-label="Nome da nova categoria" value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="Nova categoria, ex.: Sócio, Advogado pleno, Estagiário" />
-        <Button type="submit" disabled={novo.trim().length < 2 || criar.isPending}>
+        <Input aria-label="Nome da nova categoria" value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="Nova categoria, ex.: Advogado pleno" className="basis-full" />
+        <CampoValor valor={novoValor} onChange={setNovoValor} rotulo="Valor de referência da nova categoria" />
+        <Button type="submit" className="ml-auto" disabled={novo.trim().length < 2 || criar.isPending}>
           {criar.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Adicionar
         </Button>
       </form>
@@ -131,10 +162,12 @@ function Cargos() {
                   className="flex flex-1 items-center gap-1.5"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (editando.nome.trim().length >= 2) salvar.mutate({ ...c, nome: editando.nome.trim() });
+                    if (editando.nome.trim().length >= 2 && valorOk(editando.valor))
+                      salvar.mutate({ ...c, nome: editando.nome.trim(), valor_referencia: editando.valor.trim() ? paraApi(editando.valor) : null });
                   }}
                 >
                   <Input aria-label="Nome da categoria" value={editando.nome} onChange={(e) => setEditando({ ...editando, nome: e.target.value })} className="h-8" autoFocus onKeyDown={(e) => e.key === "Escape" && setEditando(null)} />
+                  <CampoValor valor={editando.valor} onChange={(v) => setEditando({ ...editando, valor: v })} rotulo="Valor de referência" onEscape={() => setEditando(null)} className="h-8" />
                   <Button type="submit" size="icon-sm" aria-label="Salvar" disabled={salvar.isPending}>
                     <Check />
                   </Button>
@@ -144,19 +177,29 @@ function Cargos() {
                 </form>
               ) : (
                 <>
-                  <button type="button" className="min-w-0 flex-1 truncate text-left text-sm font-medium" onDoubleClick={() => setEditando({ id: c.id, nome: c.nome })}>
+                  <button type="button" className="min-w-0 flex-1 truncate text-left text-sm font-medium" onDoubleClick={() => editar(c)}>
                     {c.nome}
                   </button>
                   {!c.ativo && <Pill tom="neutral">inativo</Pill>}
+                  <span className="shrink-0 font-mono text-xs tabular-nums sm:text-sm" title="Valor de referência por hora">
+                    {c.valor_referencia != null ? (
+                      <>
+                        {moeda(c.valor_referencia)}
+                        <span className="text-xs text-muted-foreground">/h</span>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">sem referência</span>
+                    )}
+                  </span>
                   <Link
                     href="/configuracoes/usuarios"
-                    className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                    className="hidden items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground sm:inline-flex"
                     title="Profissionais ativos nesta categoria"
                   >
                     <Users className="size-3" /> {c.qtd_funcionarios}
                   </Link>
                   <Switch checked={c.ativo} onCheckedChange={(v) => salvar.mutate({ ...c, ativo: v })} aria-label={`${c.nome} ativo`} />
-                  <Button variant="ghost" size="icon-sm" aria-label={`Renomear ${c.nome}`} onClick={() => setEditando({ id: c.id, nome: c.nome })}>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Editar ${c.nome}`} onClick={() => editar(c)}>
                     <Pencil />
                   </Button>
                   <Button variant="ghost" size="icon-sm" aria-label={`Excluir ${c.nome}`} onClick={() => setExcluir(c)}>
@@ -209,8 +252,13 @@ function TabelaDialog({
     const fonte = tabela ?? base;
     setNome(tabela ? tabela.nome : base ? `${base.nome} (cópia)` : "");
     setAtivo(tabela ? tabela.ativo : true);
-    setValores(Object.fromEntries((fonte?.itens ?? []).map((i) => [i.cargo_id, paraBr(i.valor_hora)])));
+    setValores(
+      fonte
+        ? Object.fromEntries(fonte.itens.map((i) => [i.cargo_id, paraBr(i.valor_hora)]))
+        : Object.fromEntries(cargos.filter((c) => c.ativo && c.valor_referencia != null).map((c) => [c.id, paraBr(c.valor_referencia!)])), // tabela nova: sugere o valor de referência
+    );
     setReajuste("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as categorias só valem no momento de abrir (não apagar o que foi digitado)
   }, [open, tabela, base]);
   /* eslint-enable react-hooks/set-state-in-effect */
 

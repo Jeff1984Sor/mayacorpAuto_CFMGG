@@ -2,9 +2,10 @@
 
 import enum
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, Enum, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, Boolean, Date, Enum, ForeignKey, Integer, LargeBinary, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Timestamped, UtcDateTime, agora
@@ -50,6 +51,8 @@ class Cargo(Base, Timestamped):
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenant.id"), index=True)
     nome: Mapped[str] = mapped_column(String(100))
+    # R$/hora de referência: só sugere os valores da tabela de preço nova; quem fatura é a tabela
+    valor_referencia: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     ordem: Mapped[int] = mapped_column(Integer, default=0)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
 

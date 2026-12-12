@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -154,6 +155,7 @@ def _so_cpf(v):
 
 class CargoIn(BaseModel):
     nome: str = Field(min_length=2, max_length=100)
+    valor_referencia: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     ordem: int = 0
     ativo: bool = True
 
@@ -161,6 +163,7 @@ class CargoIn(BaseModel):
 class CargoOut(Schema):
     id: int
     nome: str
+    valor_referencia: Decimal | None = None  # só para quem vê Faturamento ou Profissionais em Configurações
     ordem: int
     ativo: bool
     qtd_funcionarios: int = 0
