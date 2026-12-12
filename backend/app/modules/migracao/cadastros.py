@@ -1,26 +1,33 @@
-"""Cadastros do sistema anterior que vêm com código próprio (categorias do profissional e tabelas de preço).
+"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço e profissionais).
 
-    uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>] [--dry-run]
+    uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
+        [--profissionais <arq>] [--dry-run]
 
-O código de origem fica em `mig_referencia` (entidades `cargo` e `tabela_preco`, chave = código): é por ele que os próximos arquivos
+O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco` e `usuario`, chave = código): é por ele que os próximos arquivos
 (profissionais, tabelas, horas) acham a categoria. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
 escritório já tenha definido."""
 
 import argparse
 import csv
+import hashlib
 import io
+import re
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core import tenancy
-from app.core.models import Cargo
+from app.core import perfis, tenancy
+from app.core.documentos import cpf_valido, so_digitos
+from app.core.models import Cargo, Usuario
+from app.core.schemas import LOGIN_RE
 from app.modules.faturamento.models import TabelaPreco, TabelaPrecoItem
-from app.modules.migracao.leitura import chave_nome, decimal
+from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
+from app.modules.rh import service as rh
 
 
 class CadastroInvalido(ValueError):
@@ -33,6 +40,7 @@ class Resultado:
     ligadas: int = 0
     iguais: int = 0
     linhas: list[str] = field(default_factory=list)
+    ressalvas: list[str] = field(default_factory=list)
 
 
 def _celulas(conteudo: str) -> list[list[str]]:
@@ -175,6 +183,181 @@ def importar_tabelas(db: Session, tenant_id: int, origem: list[TabelaOrigem]) ->
     return r
 
 
+# ---------------------------------------------------------------- profissionais
+COLUNAS_PROFISSIONAL = ["cdfuncionario", "categoria do profissional", "dsnome", "dslogradouro", "dsnumerologradouro", "dsbairro", "dscidade",
+                        "dsestado", "dscep", "dsemail", "dscpf", "dsrg", "dtnascimento", "dscargo", "dtadmissao", "dtdemissao",
+                        "dscomplemento", "dsoab", "isativo"]
+
+
+@dataclass
+class ProfissionalOrigem:
+    codigo: str
+    nome: str
+    categoria: str
+    ativo: bool
+    email: str | None
+    cpf: str | None
+    oab: str | None
+    admissao: date | None
+    demissao: date | None
+    nascimento: date | None
+    rg: str | None
+    cargo: str | None
+    endereco: dict[str, str | None]
+    ressalvas: list[str] = field(default_factory=list)
+
+
+def _oab(bruto: str) -> str | None:
+    """"224.338", "477.293 SP", "SP123456" → "SP 224.338", o formato do cadastro. Sem UF na origem = SP."""
+    num, uf = so_digitos(bruto), re.sub(r"[^A-Za-z]", "", bruto).upper()
+    return f"{uf if len(uf) == 2 else 'SP'} {int(num):,}".replace(",", ".") if num else None
+
+
+def ler_profissionais(conteudo: str) -> list[ProfissionalOrigem]:
+    """A exportação come o zero da frente do CPF e do CEP: aqui ele volta (e o CPF é conferido pelo dígito)."""
+    linhas = _celulas(conteudo)
+    cab = [chave_nome(c) for c in linhas[0]] if linhas else []
+    if falta := [c for c in COLUNAS_PROFISSIONAL if c not in cab]:
+        raise CadastroInvalido(f"Faltam colunas: {', '.join(falta)}.")
+    saida: list[ProfissionalOrigem] = []
+    vistos: set[str] = set()
+    for n, ln in enumerate(linhas[1:], start=2):
+        if not any(c.strip() for c in ln):
+            continue
+        if len(ln) != len(cab):
+            raise CadastroInvalido(f"Linha {n}: {len(ln)} colunas, o cabeçalho tem {len(cab)}.")
+        x = {k: " ".join(v.split()) for k, v in zip(cab, ln, strict=True)}
+        codigo, nome = x["cdfuncionario"], x["dsnome"]
+        if not codigo or len(nome) < 2 or codigo in vistos or x["isativo"] not in ("0", "1"):
+            raise CadastroInvalido(f"Linha {n}: código (vazio ou repetido), nome ou isAtivo inválido.")
+        vistos.add(codigo)
+        avisos = []
+        datas = {}
+        for k in ("dtnascimento", "dtadmissao", "dtdemissao"):
+            datas[k] = data(x[k][:10]) if x[k] else None
+            if x[k] and datas[k] is None:
+                raise CadastroInvalido(f"Linha {n}: data “{x[k]}” inválida.")
+        cpf = so_digitos(x["dscpf"]).zfill(11) if x["dscpf"] else None
+        if cpf and not cpf_valido(cpf):
+            avisos.append(f"CPF {x['dscpf']} não confere (dígito verificador): ficou vazio")
+            cpf = None
+        cep = so_digitos(x["dscep"])
+        if cep and len(cep) not in (7, 8):
+            avisos.append(f"CEP {x['dscep']} incompleto: ficou vazio")
+            cep = ""
+        email = x["dsemail"].lower() or None
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            avisos.append(f"e-mail {email} inválido: ficou sem e-mail")
+            email = None
+        cidade = "São Paulo" if chave_nome(x["dscidade"]) == "sao paulo" else x["dscidade"]
+        saida.append(ProfissionalOrigem(
+            codigo=codigo, nome=nome[:150], categoria=x["categoria do profissional"], ativo=x["isativo"] == "1", email=email, cpf=cpf,
+            oab=_oab(x["dsoab"]), admissao=datas["dtadmissao"], demissao=datas["dtdemissao"], nascimento=datas["dtnascimento"],
+            rg=x["dsrg"].replace(",", ".")[:20] or None, cargo=x["dscargo"][:160] or None, ressalvas=avisos,
+            endereco={"cep": cep.zfill(8) if cep else None, "logradouro": x["dslogradouro"][:150] or None,
+                      "numero_endereco": x["dsnumerologradouro"][:10] or None, "complemento": x["dscomplemento"][:60] or None,
+                      "bairro": x["dsbairro"][:80] or None, "cidade": cidade[:80] or None, "uf": x["dsestado"].upper()[:2] or None}))
+    if not saida:
+        raise CadastroInvalido("Nenhum profissional no arquivo.")
+    cpfs = [x.cpf for x in saida if x.cpf]
+    if repetidos := {c for c in cpfs if cpfs.count(c) > 1}:
+        raise CadastroInvalido(f"CPF repetido: {', '.join(x.codigo for x in saida if x.cpf in repetidos)}.")
+    return saida
+
+
+def _em_uso_em_outro_escritorio(chaves: list[str | None]) -> set[str]:
+    """No endereço principal o login (ou o e-mail) diz o escritório: não pode repetir entre escritórios."""
+    esc = tenancy.atual() if tenancy.multi() else None
+    if esc is None:
+        return set()
+    from app.controle import service as controle
+
+    return set(controle.chaves_em_uso([c for c in chaves if c], exceto_slug=esc.slug))
+
+
+def importar_profissionais(db: Session, tenant_id: int, origem: list[ProfissionalOrigem]) -> Resultado:
+    """Não dá commit. Todos entram SEM acesso ao sistema (nenhum convite sai): quem libera é o escritório. Quem já está
+    cadastrado (CPF, e-mail ou nome) só ganha o código e o que estava vazio; acesso, perfil e situação não mudam.
+    O login de quem está ativo é o começo do e-mail e já fica reservado para quando o acesso for liberado."""
+    r = Resultado()
+    cargos = {chave_nome(c.nome): c for c in db.scalars(select(Cargo).where(Cargo.tenant_id == tenant_id).order_by(Cargo.id.desc()))}
+    if faltam := sorted({x.categoria for x in origem if chave_nome(x.categoria) not in cargos}):
+        raise CadastroInvalido(f"Categorias que ainda não existem: {', '.join(faltam)}.")
+    refs = {x.chave: x for x in db.scalars(select(MigReferencia).where(MigReferencia.tenant_id == tenant_id,
+                                                                     MigReferencia.entidade == "usuario"))}
+    todos = [u for u in db.scalars(select(Usuario).where(Usuario.tenant_id == tenant_id).order_by(Usuario.id)) if not u.equipe_mayacorp]
+    emails = {e.lower() for e in db.scalars(select(Usuario.email))}
+    logins = {x for x in db.scalars(select(Usuario.login)) if x}
+    fora = _em_uso_em_outro_escritorio([k for o in origem if o.email for k in (o.email, o.email.split("@")[0])])
+
+    def login_de(o: ProfissionalOrigem) -> str | None:
+        login = o.email.split("@")[0] if o.email and o.ativo else None
+        if not login:
+            return None
+        if login in logins or login in fora or not re.match(LOGIN_RE, login):
+            motivo = "já é usado em outro escritório do MayaJus" if login in fora else "já está em uso ou não é válido"
+            r.ressalvas.append(f"{o.codigo} {o.nome}: o login {login} {motivo}; ficou sem login (entra pelo e-mail)")
+            return None
+        logins.add(login)
+        return login
+
+    visualizador = perfis.garantir_padrao(db, tenant_id)["Visualizador"]
+    # e-mail é único no sistema: se duas pessoas usam o mesmo, fica com quem está ativo
+    for o in sorted(origem, key=lambda x: not x.ativo):
+        if o.codigo in refs:
+            r.iguais += 1
+            r.linhas.append(f"{o.codigo} → {o.nome}: já importado, nada muda")
+            continue
+        for aviso in o.ressalvas:
+            r.ressalvas.append(f"{o.codigo} {o.nome}: {aviso}")
+        u = (next((x for x in todos if o.cpf and x.cpf == o.cpf), None) or next((x for x in todos if o.email and x.email == o.email), None)
+             or next((x for x in todos if chave_nome(x.nome) == chave_nome(o.nome)), None))
+        # o e-mail é de outra pessoa deste mesmo arquivo (já importada): não é a mesma pessoa
+        if u is not None and any(x.registro_id == u.id for x in refs.values()):
+            u = None
+        cargo = cargos[chave_nome(o.categoria)]
+        if u is None:
+            email = o.email
+            if not email or email in emails or email in fora:
+                if email:
+                    r.ressalvas.append(f"{o.codigo} {o.nome}: o e-mail {email} já é de outra pessoa; entrou sem e-mail")
+                email = (f"{chave_nome(o.nome).replace(' ', '.')[:40]}."
+                         f"{hashlib.sha256(f'{tenant_id}:{o.codigo}'.encode()).hexdigest()[:6]}@sem-email.mayajus.com.br")
+            emails.add(email)
+            u = Usuario(tenant_id=tenant_id, nome=o.nome, email=email, login=login_de(o) if email == o.email else None, acesso_sistema=False, ativo=o.ativo, convite_pendente=False,
+                        senha_hash=None, preferencias={}, cargo_id=cargo.id, cpf=o.cpf, oab=o.oab, data_admissao=o.admissao, **o.endereco)
+            perfis.aplicar(u, visualizador)
+            db.add(u)
+            db.flush()
+            r.novas += 1
+            r.linhas.append(f"{o.codigo} → {o.nome}: {cargo.nome}, {'ativo' if o.ativo else 'inativo'}{f', login {u.login}' if u.login else ''}")
+        else:
+            for k, v in {"cargo_id": cargo.id, "cpf": o.cpf, "oab": o.oab, "data_admissao": o.admissao}.items():
+                if getattr(u, k) is None:
+                    setattr(u, k, v)
+            if not u.login and u.email == o.email:
+                u.login = login_de(o)
+            if not u.logradouro:
+                for k, v in o.endereco.items():
+                    setattr(u, k, v)
+            r.ligadas += 1
+            r.linhas.append(f"{o.codigo} → {u.nome} (já cadastrado, na origem {o.nome}): ligado ao código, só o que estava vazio foi preenchido")
+        f = rh.ficha(db, u)
+        for k, v in {"rg": o.rg, "data_nascimento": o.nascimento, "data_demissao": o.demissao, "cargo_documentos": o.cargo}.items():
+            if getattr(f, k) is None:
+                setattr(f, k, v)
+        dados = {"nome": o.nome, "email": o.email}
+        ref = MigReferencia(tenant_id=tenant_id, entidade="usuario", chave=o.codigo, registro_id=u.id, dados=dados)
+        refs[o.codigo] = ref
+        db.add(ref)
+        # e pelo nome: é como casos e despesas citam a pessoa (ver importar._usuarios)
+        if chave_nome(o.nome) not in refs:
+            refs[chave_nome(o.nome)] = MigReferencia(tenant_id=tenant_id, entidade="usuario", chave=chave_nome(o.nome), registro_id=u.id)
+            db.add(refs[chave_nome(o.nome)])
+    db.flush()
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     from app.core.db import SessionLocal
     from app.modules.migracao.importar import _tenant
@@ -185,9 +368,10 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--categorias", help="código, nome e valor/hora (com cabeçalho; tabulação ou “;”)")
     ap.add_argument("--tabelas", help="código, tabela, categoria, valor/hora e moeda (com cabeçalho; tabulação ou “;”)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--profissionais", help="funcionários da origem, com cabeçalho (cdFuncionario, dsNome, dsCPF...)")
     a = ap.parse_args(argv)
-    if not (a.categorias or a.tabelas):
-        ap.error("informe --categorias e/ou --tabelas")
+    if not (a.categorias or a.tabelas or a.profissionais):
+        ap.error("informe --categorias, --tabelas e/ou --profissionais")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -198,12 +382,15 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     feitos: list[tuple[str, Resultado]] = []
     with tenancy.usando(esc), SessionLocal() as db:
         t = _tenant(db, a.escritorio).id
-        try:  # tudo ou nada: um erro em qualquer arquivo desfaz os dois
+        try:  # tudo ou nada: um erro em qualquer arquivo desfaz todos
             if a.categorias:
                 linhas = ler_categorias(Path(a.categorias).read_text(encoding="utf-8"))
                 feitos.append(("categorias", importar_categorias(db, t, linhas)))
             if a.tabelas:
                 feitos.append(("tabelas de preço", importar_tabelas(db, t, ler_tabelas(Path(a.tabelas).read_text(encoding="utf-8")))))
+            if a.profissionais:
+                pessoas = ler_profissionais(Path(a.profissionais).read_text(encoding="utf-8"))
+                feitos.append(("profissionais", importar_profissionais(db, t, pessoas)))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e
@@ -214,7 +401,7 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     for nome, r in feitos:
         print(f"[{a.escritorio}] {'SIMULAÇÃO (nada foi gravado)' if a.dry_run else 'GRAVADO'} · {nome}: "
               f"{r.novas} criadas, {r.ligadas} ligadas, {r.iguais} já importadas")
-        print("\n".join(r.linhas))
+        print("\n".join([*r.linhas, *(f"ATENÇÃO {x}" for x in r.ressalvas)]))
     return feitos
 
 

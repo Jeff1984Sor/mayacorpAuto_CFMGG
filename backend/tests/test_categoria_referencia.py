@@ -1,15 +1,17 @@
 """Valor de referência da categoria do profissional e a importação com o código do sistema anterior."""
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
-from app.core.models import Cargo, Tenant
+from app.core.models import Cargo, Tenant, Usuario
 from app.modules.faturamento.models import TabelaPreco
 from app.modules.migracao import cadastros
 from app.modules.migracao.models import MigReferencia
+from app.modules.rh.models import FichaRH
 from tests.test_api_fluxo import _login, cliente  # noqa: F401  (fixture)
 
 ARQUIVO = "cdCategoria\tdsNome\tvlHoraTrabalhada\n910\tRef Sócio\t1400.00\n911\tRef Pleno 1\t700.00\n912\tRef Adm\t1.00\n"
@@ -92,3 +94,47 @@ def test_importa_tabelas_de_preco_com_o_codigo_da_origem(cliente):  # noqa: F811
 def test_tabela_com_problema_nao_importa(linha):
     with pytest.raises(cadastros.CadastroInvalido):
         cadastros.ler_tabelas(CAB + linha)
+
+
+CAB_PROF = ("cdFuncionario\tCategoria do Profissional\tdsNome\tdsLogradouro\tdsNumeroLogradouro\tdsBairro\tdsCidade\tdsEstado\tdsCEP\tdsEmail\t"
+            "dsCPF\tdsRG\tdtNascimento\tdsCargo\tdtAdmissao\tdtDemissao\tdsComplemento\tdsOAB\tisAtivo\n")
+
+
+def _prof(cod, nome, email, cpf, oab="", ativo="1", cep="4159060", saida=""):
+    return (f"{cod}\tRef P1\t{nome}\tRua A\t10\tCentro\tSâo Paulo \tSP\t{cep}\t{email}\t{cpf}\t43,994,731-5\t1990-01-12 00:00:00.000\tAdvogada\t"
+            f"2024-06-10 11:10:19.000\t{saida}\t\t{oab}\t{ativo}\n")
+
+
+def test_importa_profissionais_sem_acesso_e_com_o_codigo(cliente):  # noqa: F811
+    arq = CAB_PROF + (_prof(801, "Jessica Antiga", "jessica@refp.com.br", "52998224725", "469318 SP", "0", saida="2025-03-17 00:00:00.000")
+                      + _prof(802, "Jéssica Nova ", "jessica@refp.com.br", "1234567890", "361.076", cep="542200")
+                      + _prof(803, "Carlos Augusto Ref", "carlos@refp.com.br", "11144477735"))
+    with SessionLocal() as db:
+        t = db.scalars(select(Tenant).order_by(Tenant.id)).first().id
+        db.add(Cargo(tenant_id=t, nome="Ref P1"))
+        db.add(Usuario(tenant_id=t, nome="Carlos Ref", email="carlos@refp.com.br", acesso_sistema=True, logradouro="Rua Dele"))
+        db.commit()
+        r = cadastros.importar_profissionais(db, t, cadastros.ler_profissionais(arq))
+        assert (r.novas, r.ligadas, r.iguais) == (2, 1, 0)
+        assert any("CEP 542200" in x for x in r.ressalvas) and any("801" in x and "já é de outra pessoa" in x for x in r.ressalvas)
+        db.commit()
+        r = cadastros.importar_profissionais(db, t, cadastros.ler_profissionais(arq))
+        assert (r.novas, r.ligadas, r.iguais) == (0, 0, 3)
+        us = {x.chave: db.get(Usuario, x.registro_id) for x in db.scalars(select(MigReferencia).where(MigReferencia.entidade == "usuario"))}
+        nova, antiga, carlos = us["802"], us["801"], us["803"]
+        assert nova.email == "jessica@refp.com.br" and nova.ativo and not nova.acesso_sistema and not nova.convite_pendente
+        assert nova.cpf == "01234567890" and nova.oab == "SP 361.076" and nova.cep is None and nova.cidade == "São Paulo"
+        assert antiga.email.endswith("@sem-email.mayajus.com.br") and not antiga.ativo and antiga.cep == "04159060"
+        f = db.scalar(select(FichaRH).where(FichaRH.usuario_id == antiga.id))
+        assert f.data_demissao == date(2025, 3, 17) and f.data_nascimento == date(1990, 1, 12) and f.rg == "43.994.731-5"
+        # quem já usava o sistema continua igual; só o vazio foi preenchido, e o nome da origem leva até ele
+        assert carlos.nome == "Carlos Ref" and carlos.acesso_sistema and carlos.logradouro == "Rua Dele" and carlos.cpf == "11144477735"
+        assert us["carlos augusto ref"].id == carlos.id
+        assert (nova.login, antiga.login, carlos.login) == ("jessica", None, "carlos")  # começo do e-mail, só de quem está ativo
+
+
+def test_profissional_com_cpf_errado_entra_sem_cpf():
+    p = cadastros.ler_profissionais(CAB_PROF + _prof(1, "Fulana", "f@x.com", "11144477736"))[0]
+    assert p.cpf is None and "CPF" in p.ressalvas[0]
+    with pytest.raises(cadastros.CadastroInvalido):
+        cadastros.ler_profissionais(CAB_PROF + _prof(1, "Fulana", "", "") + _prof(1, "Beltrana", "", ""))

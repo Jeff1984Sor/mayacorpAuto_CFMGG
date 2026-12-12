@@ -373,7 +373,8 @@ class Migrador:
         for u in self.db.scalars(select(Usuario).where(Usuario.tenant_id == self.t).order_by(Usuario.id)):
             existentes.setdefault(chave_nome(u.nome), u)
         for chave, nome in sorted(nomes.items()):
-            u = existentes.get(chave)
+            # pelo nome no cadastro ou pelo nome que a pessoa tinha na origem (cadastros.py)
+            u = existentes.get(chave) or self.obj(Usuario, "usuario", chave)
             if u is None:
                 u = Usuario(tenant_id=self.t, nome=nome[:150], email=self._email_sem_acesso(chave), acesso_sistema=False,
                             ativo=True, convite_pendente=False, senha_hash=None, preferencias={})
