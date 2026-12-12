@@ -1,9 +1,10 @@
-"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais, clientes e áreas).
+"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais, clientes, áreas e contratos).
 
     uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
-        [--profissionais <arq>] [--clientes <arq>] [--areas <arq> [--so-estas-areas]] [--dry-run]
+        [--profissionais <arq>] [--clientes <arq>] [--areas <arq> [--so-estas-areas]]
+        [--contratos <arq> [--sem-emissora]] [--dry-run]
 
-O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente` e `area`, chave = código): é por ele
+O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente`, `area` e `contrato`, chave = código): é por ele
 que os próximos arquivos (contratos, casos, horas) acham o registro. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
 escritório já tenha definido."""
 
@@ -26,7 +27,7 @@ from app.core.documentos import cpf_valido, documento_valido, so_digitos
 from app.core.models import Cargo, Usuario
 from app.core.schemas import LOGIN_RE
 from app.modules.faturamento import listas
-from app.modules.faturamento.models import AreaAtuacao, TabelaPreco, TabelaPrecoItem
+from app.modules.faturamento.models import AreaAtuacao, Contrato, TabelaPreco, TabelaPrecoItem
 from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh import service as rh
@@ -608,6 +609,99 @@ def importar_areas(db: Session, tenant_id: int, linhas: list[tuple[str, str]], s
     return r
 
 
+# ---------------------------------------------------------------- contratos
+COLUNAS_CONTRATO = ["cdcontrato", "cdcliente", "dstitulo", "dsobservacao", "cdsituacaocontrato", "dtinicio", "dtencerramento",
+                    "cdmodelonotaconfiguracao", "cdfuncionarioresponsavel", "cdempresafaturamento"]
+
+
+@dataclass
+class ContratoOrigem:
+    numero: int
+    cliente: str
+    nome: str
+    ativo: bool
+    inicio: date | None
+    fim: date | None
+    observacao: str | None
+    responsavel: str
+    emissora: str
+    modelo_nota: str
+
+
+def ler_contratos(conteudo: str) -> list[ContratoOrigem]:
+    """Situação 1 = ativo, 3 = encerrado."""
+    linhas = _celulas(conteudo)
+    cab = [chave_nome(c) for c in linhas[0]] if linhas else []
+    if falta := [c for c in COLUNAS_CONTRATO if c not in cab]:
+        raise CadastroInvalido(f"Faltam colunas: {', '.join(falta)}.")
+    saida: dict[int, ContratoOrigem] = {}
+    for n, ln in enumerate(linhas[1:], start=2):
+        if not any(c.strip() for c in ln):
+            continue
+        if len(ln) != len(cab):
+            raise CadastroInvalido(f"Linha {n}: {len(ln)} colunas, o cabeçalho tem {len(cab)}.")
+        x = {k: "" if v.strip().upper() in ("NULL", "NONE") else " ".join(v.split()) for k, v in zip(cab, ln, strict=True)}
+        if not x["cdcontrato"].isdigit() or int(x["cdcontrato"]) in saida or not x["dstitulo"] or x["cdsituacaocontrato"] not in ("1", "3"):
+            raise CadastroInvalido(f"Linha {n}: código (vazio ou repetido), título ou situação inválida.")
+        datas = {k: data(x[k][:10]) if x[k] else None for k in ("dtinicio", "dtencerramento")}
+        if any(x[k] and datas[k] is None for k in datas):
+            raise CadastroInvalido(f"Linha {n}: data inválida.")
+        saida[int(x["cdcontrato"])] = ContratoOrigem(
+            numero=int(x["cdcontrato"]), cliente=x["cdcliente"], nome=x["dstitulo"][:200], ativo=x["cdsituacaocontrato"] == "1",
+            inicio=datas["dtinicio"], fim=datas["dtencerramento"], observacao=x["dsobservacao"] or None,
+            responsavel=x["cdfuncionarioresponsavel"], emissora=x["cdempresafaturamento"], modelo_nota=x["cdmodelonotaconfiguracao"])
+    if not saida:
+        raise CadastroInvalido("Nenhum contrato no arquivo.")
+    return list(saida.values())
+
+
+def importar_contratos(db: Session, tenant_id: int, origem: list[ContratoOrigem], com_emissora: bool = True) -> Resultado:
+    """Não dá commit. O contrato fica com o número de origem (a mesma referência de importar._contratos). Cliente,
+    responsável (revisor do contrato, só se estiver ativo) e empresa emissora são achados pelo código. Rodar de novo
+    traz o que faltou e preenche a emissora que ainda estiver vazia. O modelo da nota é do cliente: fica só em `dados`."""
+    r = Resultado()
+    refs = {(x.entidade, x.chave): x.registro_id for x in db.scalars(select(MigReferencia).where(
+        MigReferencia.tenant_id == tenant_id, MigReferencia.entidade.in_(("cliente", "usuario", "emissora", "contrato"))))}
+    ativos = set(db.scalars(select(Usuario.id).where(Usuario.tenant_id == tenant_id, Usuario.ativo)))
+    usados = set(db.scalars(select(Contrato.numero).where(Contrato.tenant_id == tenant_id)))
+    for o in origem:
+        quem = f"{o.numero} → {o.nome}"
+        emissora = refs.get(("emissora", o.emissora)) if com_emissora else None
+        if com_emissora and o.emissora and emissora is None:
+            r.ressalvas.append(f"{quem}: empresa emissora {o.emissora} não cadastrada; ficou vazia")
+        if (ja := refs.get(("contrato", str(o.numero)))) is not None:
+            k = db.get(Contrato, ja)
+            if k is not None and k.emissora_id is None and emissora:
+                k.emissora_id = emissora
+                r.ligadas += 1
+                r.linhas.append(f"{quem}: já importado, recebeu a empresa emissora")
+            else:
+                r.iguais += 1
+            continue
+        cliente = refs.get(("cliente", o.cliente))
+        if cliente is None:
+            r.ressalvas.append(f"{quem}: cliente {o.cliente} não cadastrado; contrato NÃO importado")
+            continue
+        if o.numero in usados:
+            r.ressalvas.append(f"{quem}: já existe um contrato com este número; NÃO importado")
+            continue
+        revisor = refs.get(("usuario", o.responsavel))
+        if revisor not in ativos:
+            if o.responsavel:
+                r.ressalvas.append(f"{quem}: responsável {o.responsavel} {'inativo' if revisor else 'não cadastrado'}; ficou sem responsável")
+            revisor = None
+        k = Contrato(tenant_id=tenant_id, numero=o.numero, tomador_id=cliente, nome=o.nome, data_inicio=o.inicio, data_fim=o.fim, ativo=o.ativo,
+                     observacao=o.observacao, emissora_id=emissora, revisor_id=revisor)
+        db.add(k)
+        db.flush()
+        db.add(MigReferencia(tenant_id=tenant_id, entidade="contrato", chave=str(o.numero), registro_id=k.id,
+                             dados={"cliente": o.cliente, "responsavel": o.responsavel, "emissora": o.emissora, "modelo_nota": o.modelo_nota}))
+        r.novas += 1
+        r.linhas.append(f"{quem}: {'ativo' if o.ativo else 'encerrado'}")
+    db.flush()
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
@@ -623,9 +717,11 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--clientes", help="clientes da origem, uma linha por contato, com cabeçalho (cdCliente, Nome, CPF, CNPJ...)")
     ap.add_argument("--areas", help="código e nome das áreas de atuação, com cabeçalho")
     ap.add_argument("--so-estas-areas", action="store_true", help="desativa as áreas que não estão no arquivo")
+    ap.add_argument("--contratos", help="contratos da origem, com cabeçalho (cdContrato, cdCliente, dsTitulo, cdSituacaoContrato...)")
+    ap.add_argument("--sem-emissora", action="store_true", help="deixa a empresa emissora dos contratos vazia (preenche numa próxima rodada)")
     a = ap.parse_args(argv)
-    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas):
-        ap.error("informe --categorias, --tabelas, --profissionais, --clientes e/ou --areas")
+    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas or a.contratos):
+        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas e/ou --contratos")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -650,6 +746,9 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
             if a.areas:
                 linhas_area = ler_areas(Path(a.areas).read_text(encoding="utf-8"))
                 feitos.append(("áreas", importar_areas(db, t, linhas_area, a.so_estas_areas)))
+            if a.contratos:
+                contratos = ler_contratos(Path(a.contratos).read_text(encoding="utf-8"))
+                feitos.append(("contratos", importar_contratos(db, t, contratos, not a.sem_emissora)))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e

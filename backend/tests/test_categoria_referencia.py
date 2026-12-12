@@ -9,12 +9,12 @@ from sqlalchemy import func, select
 from app.core.db import SessionLocal
 from app.core.models import Cargo, Tenant, Usuario
 from app.modules.faturamento import listas
-from app.modules.faturamento.models import AreaAtuacao, TabelaPreco
+from app.modules.faturamento.models import AreaAtuacao, Contrato, TabelaPreco
 from app.modules.faturamento.tipos_caso import ListaItem
 from app.modules.migracao import cadastros
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh.models import FichaRH
-from app.modules.rpa_nfse.models import Tomador
+from app.modules.rpa_nfse.models import Emissora, Tomador
 from tests.test_api_fluxo import _login, cliente  # noqa: F401  (fixture)
 
 ARQUIVO = "cdCategoria\tdsNome\tvlHoraTrabalhada\n910\tRef Sócio\t1400.00\n911\tRef Pleno 1\t700.00\n912\tRef Adm\t1.00\n"
@@ -218,3 +218,42 @@ def test_importa_areas_e_desativa_as_que_nao_estao_na_lista(cliente):  # noqa: F
         assert listas.garantir_seeds(db, t.id) == 1 and db.scalar(total) == len(listas.AREAS) + 1
         assert cadastros.importar_areas(db, t.id, linhas, so_estas=True).iguais == 4
         db.rollback()
+
+
+CAB_CON = ("cdContrato\tcdCliente\tdsTitulo\tdsObservacao\tcdSituacaoContrato\tdtInicio\tdtPrevistaEncerramento\tcdModeloNotaConfiguracao\t"
+           "dtEncerramento\tcdFuncionarioResponsavel\tcdEmpresaFaturamento\n")
+
+
+def test_importa_contratos_com_o_numero_de_origem(cliente):  # noqa: F811
+    arq = CAB_CON + ("7001\t8201\tRefk Honorários \t\t1\t2021-08-13 15:52:40.997\t\t14\t\t8551\t71\n"
+                     "7002\t8201\tRefk Encerrado\tObs\t3\t2021-08-13 10:00:00.000\t\t5\t2022-04-08 00:00:00.000\t8554\t71\n"
+                     "7003\t8299\tRefk Sem cliente\t\t1\t2023-02-01 16:10:25.000\t\t5\t\t8551\t71\n")
+    with SessionLocal() as db:
+        t = Tenant(nome="Escritório dos contratos", slug="refk-contratos")
+        db.add(t)
+        db.flush()
+        cli = Tomador(tenant_id=t.id, tipo="PJ", nome="Refk Cliente", emails=[])
+        em = Emissora(tenant_id=t.id, razao_social="Refk Emissora", cnpj="90735142000190", ccm="1")
+        ana = Usuario(tenant_id=t.id, nome="Refk Ana", email="ana@refk.com.br", ativo=True)
+        ex = Usuario(tenant_id=t.id, nome="Refk Ex", email="ex@refk.com.br", ativo=False)
+        db.add_all([cli, em, ana, ex])
+        db.flush()
+        for e, c, x in (("cliente", "8201", cli), ("emissora", "71", em), ("usuario", "8551", ana), ("usuario", "8554", ex)):
+            db.add(MigReferencia(tenant_id=t.id, entidade=e, chave=c, registro_id=x.id))
+        db.flush()
+        linhas = cadastros.ler_contratos(arq)
+        r = cadastros.importar_contratos(db, t.id, linhas, com_emissora=False)
+        assert r.novas == 2 and any("7003" in x and "NÃO importado" in x for x in r.ressalvas)
+        a, b = db.scalars(select(Contrato).where(Contrato.tenant_id == t.id).order_by(Contrato.numero))
+        assert (a.numero, a.nome, a.ativo, a.data_inicio, a.data_fim, a.revisor_id, a.emissora_id) == (
+            7001, "Refk Honorários", True, date(2021, 8, 13), None, ana.id, None)
+        assert (b.ativo, b.data_fim, b.revisor_id, b.observacao) == (False, date(2022, 4, 8), None, "Obs")
+        # a emissora e o cliente que faltavam chegam depois
+        db.add(MigReferencia(tenant_id=t.id, entidade="cliente", chave="8299", registro_id=cli.id))
+        db.flush()
+        r = cadastros.importar_contratos(db, t.id, linhas)
+        assert (r.novas, r.ligadas, r.iguais) == (1, 2, 0) and a.emissora_id == b.emissora_id == em.id
+        assert cadastros.importar_contratos(db, t.id, linhas).iguais == 3
+        db.rollback()
+    with pytest.raises(cadastros.CadastroInvalido):
+        cadastros.ler_contratos(CAB_CON + "1\t1\tX\t\t2\t\t\t5\t\t51\t1\n")
