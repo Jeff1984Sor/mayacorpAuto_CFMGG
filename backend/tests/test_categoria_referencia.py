@@ -8,7 +8,9 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.core.models import Cargo, Tenant, Usuario
-from app.modules.faturamento.models import TabelaPreco
+from app.modules.faturamento import listas
+from app.modules.faturamento.models import AreaAtuacao, TabelaPreco
+from app.modules.faturamento.tipos_caso import ListaItem
 from app.modules.migracao import cadastros
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh.models import FichaRH
@@ -189,3 +191,27 @@ def test_cliente_com_problema_nao_importa():
                    _cli(1, "Um Ltda") + _cli(1, "Dois Ltda")):
         with pytest.raises(cadastros.CadastroInvalido):
             cadastros.ler_clientes(CAB_CLI + linhas)
+
+
+def test_importa_areas_e_tira_as_que_nao_estao_na_lista(cliente):  # noqa: F811
+    arq = "cdArea\tdsNome\n9527\tRefa Consultivo\n9524\tImobiliario\n9528\tRefa Societário\n9529\tRefa Societário\n"
+    with SessionLocal() as db:
+        t = Tenant(nome="Escritório das áreas", slug="refa-areas")
+        db.add(t)
+        db.flush()
+        linhas = cadastros.ler_areas(arq)
+        r = cadastros.importar_areas(db, t.id, linhas, so_estas=True)
+        assert (r.novas, r.ligadas) == (2, 2)
+
+        def nomes():
+            return sorted(db.scalars(select(AreaAtuacao.nome).where(AreaAtuacao.tenant_id == t.id)))
+
+        assert nomes() == ["Imobiliário", "Refa Consultivo", "Refa Societário"]
+        refs = dict(db.execute(select(MigReferencia.chave, MigReferencia.registro_id).where(MigReferencia.tenant_id == t.id)).all())
+        assert refs["9528"] == refs["9529"] and len(refs) == 4
+        # um item padrão novo numa versão futura não traz de volta as áreas que saíram
+        db.delete(db.scalars(select(ListaItem).where(ListaItem.tenant_id == t.id)).first())
+        db.flush()
+        assert listas.garantir_seeds(db, t.id) == 1 and len(nomes()) == 3
+        assert cadastros.importar_areas(db, t.id, linhas, so_estas=True).iguais == 4
+        db.rollback()

@@ -1,9 +1,9 @@
-"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais e clientes).
+"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais, clientes e áreas).
 
     uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
-        [--profissionais <arq>] [--clientes <arq>] [--dry-run]
+        [--profissionais <arq>] [--clientes <arq>] [--areas <arq> [--so-estas-areas]] [--dry-run]
 
-O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario` e `cliente`, chave = código): é por ele
+O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente` e `area`, chave = código): é por ele
 que os próximos arquivos (contratos, casos, horas) acham o registro. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
 escritório já tenha definido."""
 
@@ -25,7 +25,9 @@ from app.core import perfis, tenancy
 from app.core.documentos import cpf_valido, documento_valido, so_digitos
 from app.core.models import Cargo, Usuario
 from app.core.schemas import LOGIN_RE
-from app.modules.faturamento.models import TabelaPreco, TabelaPrecoItem
+from app.modules.crm.models import CrmOportunidade
+from app.modules.faturamento import listas
+from app.modules.faturamento.models import AreaAtuacao, CampoAdicional, Caso, TabelaPreco, TabelaPrecoItem
 from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh import service as rh
@@ -551,6 +553,66 @@ def importar_clientes(db: Session, tenant_id: int, origem: list[ClienteOrigem]) 
     return r
 
 
+# ---------------------------------------------------------------- áreas de atuação
+def ler_areas(conteudo: str) -> list[tuple[str, str]]:
+    """Linhas `código, nome`, com cabeçalho. O mesmo nome pode vir em dois códigos: é uma área só."""
+    saida: list[tuple[str, str]] = []
+    for n, ln in enumerate(_celulas(conteudo)[1:], start=2):
+        cel = [" ".join(c.split()) for c in ln]
+        if not any(cel):
+            continue
+        if len(cel) != 2 or not cel[0] or len(cel[1]) < 2 or cel[0] in {c for c, _ in saida}:
+            raise CadastroInvalido(f"Linha {n}: esperava código (sem repetir) e nome.")
+        saida.append((cel[0], cel[1][:100]))
+    if not saida:
+        raise CadastroInvalido("Nenhuma área no arquivo.")
+    return saida
+
+
+def importar_areas(db: Session, tenant_id: int, linhas: list[tuple[str, str]], so_estas: bool = False) -> Resultado:
+    """Não dá commit. `so_estas`: as áreas que não estão na lista saem (a que já foi usada é só desativada)."""
+    r = Resultado()
+    listas.garantir_seeds(db, tenant_id)
+    areas = list(db.scalars(select(AreaAtuacao).where(AreaAtuacao.tenant_id == tenant_id).order_by(AreaAtuacao.id)))
+    por_nome = {listas.slug(a.nome): a for a in reversed(areas)}
+    refs = {x.chave: x for x in db.scalars(select(MigReferencia).where(MigReferencia.tenant_id == tenant_id,
+                                                                     MigReferencia.entidade == "area"))}
+    ordem = max((a.ordem for a in areas), default=0)
+    ficam: set[int] = set()
+    for codigo, nome in linhas:
+        if codigo in refs:
+            ficam.add(refs[codigo].registro_id)
+            r.iguais += 1
+            r.linhas.append(f"{codigo} → {nome}: já importada, nada muda")
+            continue
+        a = por_nome.get(listas.slug(nome))
+        if a is None:
+            ordem += 1
+            a = por_nome[listas.slug(nome)] = AreaAtuacao(tenant_id=tenant_id, nome=nome, ordem=ordem, ativo=True)
+            db.add(a)
+            db.flush()
+            r.novas += 1
+            r.linhas.append(f"{codigo} → {nome}: criada")
+        else:
+            r.ligadas += 1
+            r.linhas.append(f"{codigo} → {a.nome}: já existia, ligada ao código")
+        ficam.add(a.id)
+        refs[codigo] = MigReferencia(tenant_id=tenant_id, entidade="area", chave=codigo, registro_id=a.id, dados={"nome": nome})
+        db.add(refs[codigo])
+    if so_estas:
+        for a in areas:
+            if a.id in ficam:
+                continue
+            if any(db.scalar(select(func.count()).select_from(m).where(m.area_id == a.id)) for m in (Caso, CampoAdicional, CrmOportunidade)):
+                a.ativo = False
+                r.linhas.append(f"fora da lista: {a.nome}, em uso, desativada")
+            else:
+                db.delete(a)
+                r.linhas.append(f"fora da lista: {a.nome}, excluída")
+    db.flush()
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
@@ -564,9 +626,11 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--profissionais", help="funcionários da origem, com cabeçalho (cdFuncionario, dsNome, dsCPF...)")
     ap.add_argument("--clientes", help="clientes da origem, uma linha por contato, com cabeçalho (cdCliente, Nome, CPF, CNPJ...)")
+    ap.add_argument("--areas", help="código e nome das áreas de atuação, com cabeçalho")
+    ap.add_argument("--so-estas-areas", action="store_true", help="tira as áreas que não estão no arquivo (a que está em uso é desativada)")
     a = ap.parse_args(argv)
-    if not (a.categorias or a.tabelas or a.profissionais or a.clientes):
-        ap.error("informe --categorias, --tabelas, --profissionais e/ou --clientes")
+    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas):
+        ap.error("informe --categorias, --tabelas, --profissionais, --clientes e/ou --areas")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -588,6 +652,9 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
                 feitos.append(("profissionais", importar_profissionais(db, t, pessoas)))
             if a.clientes:
                 feitos.append(("clientes", importar_clientes(db, t, ler_clientes(Path(a.clientes).read_text(encoding="utf-8")))))
+            if a.areas:
+                linhas_area = ler_areas(Path(a.areas).read_text(encoding="utf-8"))
+                feitos.append(("áreas", importar_areas(db, t, linhas_area, a.so_estas_areas)))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e

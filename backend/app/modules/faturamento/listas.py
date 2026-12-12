@@ -87,7 +87,7 @@ def garantir_seeds(db: Session, tenant_id: int) -> int:
                         criados += 1
             areas = {slug(n) for n in db.scalars(select(AreaAtuacao.nome).where(AreaAtuacao.tenant_id == tenant_id))}
             ordem = db.scalar(select(func.max(AreaAtuacao.ordem)).where(AreaAtuacao.tenant_id == tenant_id)) or 0
-            for nome in AREAS:
+            for nome in AREAS if not tem else []:  # só na 1ª vez: área que o escritório excluiu não volta
                 if slug(nome) not in areas and slug(nome.split("/")[0]) not in areas:
                     ordem += 1
                     db.add(AreaAtuacao(tenant_id=tenant_id, nome=nome, ordem=ordem))
