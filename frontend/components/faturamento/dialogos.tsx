@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { FormaPagamentoSelect, RevisorSelect, VencimentoCampo } from "@/components/faturamento/cobranca-campos";
+import { FormaPagamentoSelect, RevisoresCampo, VencimentoCampo } from "@/components/faturamento/cobranca-campos";
 import { erroPagadores, PagadoresCampo } from "@/components/faturamento/pagadores";
 import { Field, NativeSelect } from "@/components/mayacorp/form";
 import { FormDialog } from "@/components/mayacorp/form-dialog";
@@ -164,6 +164,7 @@ export function ContratoDialog({
             vencimento_dia: contrato.vencimento_dia ?? null,
             forma_pagamento: contrato.forma_pagamento ?? null,
             revisor_id: contrato.revisor_id ?? null,
+            outros_revisores_ids: (contrato.revisores ?? []).map((r) => r.id),
           }
         : {
             tomador_id: tomadorId ?? 0,
@@ -180,6 +181,7 @@ export function ContratoDialog({
             vencimento_dia: null,
             forma_pagamento: null,
             revisor_id: null,
+            outros_revisores_ids: [],
           },
     );
     setBuscaCli("");
@@ -380,8 +382,17 @@ export function ContratoDialog({
         <Field label="Forma de pagamento" htmlFor="contrato-forma" dica="Sai na Nota de Honorários.">
           <FormaPagamentoSelect id="contrato-forma" valor={f.forma_pagamento ?? null} onChange={(v) => set("forma_pagamento", v)} />
         </Field>
-        <Field label="Revisor da fatura" htmlFor="contrato-revisor" dica="Responsável pela revisão (o do caso vence este).">
-          <RevisorSelect id="contrato-revisor" valor={f.revisor_id ?? null} onChange={(v) => set("revisor_id", v)} />
+        <Field
+          label="Revisores da fatura"
+          htmlFor="contrato-revisor"
+          dica="O primeiro é o principal (o do caso vence este). Todos veem a revisão, e qualquer um pode aprovar."
+        >
+          <RevisoresCampo
+            id="contrato-revisor"
+            principal={f.revisor_id ?? null}
+            outros={f.outros_revisores_ids ?? []}
+            onChange={(principal, outros) => setF((o) => ({ ...o, revisor_id: principal, outros_revisores_ids: outros }))}
+          />
         </Field>
         <div className={cn("grid grid-cols-2 gap-3 sm:col-span-2 sm:max-w-sm", simples && "hidden")}>
           <Field label="Início" htmlFor="contrato-inicio">

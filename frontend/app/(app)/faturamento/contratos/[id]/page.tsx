@@ -21,7 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { nomeEmissora, useEmissoras } from "@/hooks/use-nfse";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { type CasoOut, type ContratoOut, horasDecimal, textoPagadores } from "@/lib/faturamento";
+import { type CasoOut, type ContratoOut, horasDecimal, nomesRevisores, textoPagadores } from "@/lib/faturamento";
 import { data, moeda, toNum } from "@/lib/format";
 import type { FaturaOut, Pagina } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -257,6 +257,7 @@ export default function ContratoPage() {
                   {c.data_fim && ` até ${data(c.data_fim)}`}
                   {emissora && ` · emite por ${nomeEmissora(emissora)}`}
                   {c.tabela_preco_nome && ` · tabela ${c.tabela_preco_nome}`}
+                  {nomesRevisores(c) && ` · ${c.revisores?.length ? "revisores" : "revisor"}: ${nomesRevisores(c)}`}
                 </span>
               </p>
               {textoPagadores(c.pagadores) && (

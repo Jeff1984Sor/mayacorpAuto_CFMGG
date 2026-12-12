@@ -10,7 +10,7 @@ from app.core.deps import Ctx, Operador
 from app.core.models import Usuario
 from app.core.schemas import Mensagem
 from app.modules.faturamento import revisao_versoes, service
-from app.modules.faturamento.models import Caso, Revisao, RevisaoItem, StatusRevisao
+from app.modules.faturamento.models import Caso, ContratoRevisor, Revisao, RevisaoItem, StatusRevisao
 from app.modules.faturamento.schemas import (
     DescartarIn,
     EnviarRevisaoIn,
@@ -64,7 +64,8 @@ def _resumo(ctx, r: Revisao) -> dict:
         id=r.id, numero=r.numero, aba=r.aba, status=r.status.value, contrato_id=r.contrato_id,
         contrato_numero=r.contrato.numero, contrato_nome=r.contrato.nome, tomador_id=r.tomador_id,
         tomador_nome=r.contrato.tomador.nome if r.contrato.tomador else "", de=r.de, ate=r.ate,
-        responsavel_nome=resp.nome if resp else None, criado_em=r.criado_em.isoformat(), qtd_itens=len(ativos),
+        responsavel_nome=resp.nome if resp else None,
+        outros_revisores=[x.usuario.nome for x in r.contrato.outros_revisores if x.usuario_id != r.responsavel_id], criado_em=r.criado_em.isoformat(), qtd_itens=len(ativos),
         total=sum((i.valor for i in ativos), Decimal(0)), total_original=sum((i.valor_original for i in r.itens if not i.manual), Decimal(0)),
         fatura_id=r.fatura_id, fatura_codigo=fat.codigo if fat else None,
         nota_ia=(r.ia_analise or {}).get("nota") if r.ia_analise else None)
@@ -125,10 +126,11 @@ def enviar_para_revisao(dados: EnviarRevisaoIn, ctx: Operador):
 @router.get("/revisoes", response_model=list[RevisaoResumoOut])
 def revisoes(ctx: Ctx, status: str | None = Query("em_revisao", pattern="^(em_revisao|faturada|descartada|todas)$"),
              tomador_id: int | None = None, responsavel_id: int | None = None):
-    """`responsavel_id`: só as revisões desse revisor (a tela abre no usuário logado; vazio = de todos)."""
+    """`responsavel_id`: só as revisões desse revisor, o principal ou um dos demais do contrato (a tela abre no usuário logado; vazio = de todos)."""
     q = select(Revisao).where(Revisao.tenant_id == ctx.tenant_id)
     if responsavel_id:
-        q = q.where(Revisao.responsavel_id == responsavel_id)
+        q = q.where((Revisao.responsavel_id == responsavel_id) | Revisao.contrato_id.in_(
+            select(ContratoRevisor.contrato_id).where(ContratoRevisor.usuario_id == responsavel_id)))
     if status and status != "todas":
         q = q.where(Revisao.status == StatusRevisao(status))
     if tomador_id:

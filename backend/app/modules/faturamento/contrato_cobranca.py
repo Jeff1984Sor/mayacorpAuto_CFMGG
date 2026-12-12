@@ -16,7 +16,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.faturamento.models import Caso, Contrato, ContratoPagador, Revisao
+from app.modules.faturamento.models import Caso, Contrato, ContratoPagador, ContratoRevisor, Revisao
 
 FORMAS = {"boleto": "Boleto", "pix": "PIX", "transferencia": "Transferência / depósito", "cartao": "Cartão", "outro": "Outro"}
 # no contrato: vazio = o padrão do escritório. "padrao" e "data" só existem na revisão/fatura (Fluxo › Alterar).
@@ -95,6 +95,22 @@ def revisor(db: Session, contrato: Contrato, caso_ids: set[int], padrao: int | N
         if len(dos_casos) == 1:
             return dos_casos.pop()
     return contrato.revisor_id or padrao
+
+
+def definir_revisores(contrato: Contrato, outros: list[int] | None = None) -> None:
+    """Os demais revisores (`None` = os que já estão). O principal (`revisor_id`) nunca se repete entre eles; sem
+    principal, o primeiro dos demais assume."""
+    atuais = {x.usuario_id: x for x in contrato.outros_revisores}
+    ids = list(dict.fromkeys(atuais if outros is None else outros))
+    if not contrato.revisor_id and ids and outros is not None:
+        contrato.revisor_id = ids[0]
+    ids = [i for i in ids if i != contrato.revisor_id]
+    novos = []
+    for ordem, uid in enumerate(ids):
+        x = atuais.get(uid) or ContratoRevisor(usuario_id=uid)
+        x.ordem = ordem
+        novos.append(x)
+    contrato.outros_revisores = novos
 
 
 # ---------------------------------------------------------------- pagadores

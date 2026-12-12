@@ -26,7 +26,7 @@ const ROTULOS: Record<Campo, string> = {
   tabela: "Tabela de preço",
   vencimento: "Vencimento da fatura",
   forma: "Forma de pagamento",
-  revisor: "Revisor da fatura",
+  revisor: "Revisor principal",
   fim: "Data de fim",
   ativo: "Situação",
   observacao: "Observação",

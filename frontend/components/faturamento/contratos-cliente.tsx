@@ -15,7 +15,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { nomeForma, textoVencimento } from "@/lib/cobranca";
 import { garantirContratoDoCliente, lerContratoDoCliente, useUsaContrato } from "@/lib/contrato";
-import { type ContratoOut, textoPagadores } from "@/lib/faturamento";
+import { type ContratoOut, nomesRevisores, textoPagadores } from "@/lib/faturamento";
 import { data } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -54,7 +54,7 @@ export function CobrancaDoCliente({ tomadorId, vazioTexto }: { tomadorId: number
     ["Tabela de preço", c.tabela_preco_nome ?? "Nenhuma"],
     ["Vencimento", textoVencimento(c.vencimento_modo, c.vencimento_dia)],
     ["Forma de pagamento", nomeForma(c.forma_pagamento) ?? "Não informada"],
-    ["Revisor", c.revisor_nome ?? "Quem enviar"],
+    ["Revisor", nomesRevisores(c) || "Quem enviar"],
   ];
   return (
     // o diálogo é um portal, mas o submit dele sobe pela árvore do React até o formulário do cliente
@@ -160,7 +160,7 @@ export function ContratosDoCliente({ tomadorId }: { tomadorId: number }) {
                       {c.qtd_casos} caso(s) · {c.qtd_regras} regra(s){c.data_inicio && ` · desde ${data(c.data_inicio)}`}
                       {c.vencimento_modo && ` · vence: ${textoVencimento(c.vencimento_modo, c.vencimento_dia).toLowerCase()}`}
                       {c.forma_pagamento && ` · ${nomeForma(c.forma_pagamento)}`}
-                      {c.revisor_nome && ` · revisor: ${c.revisor_nome}`}
+                      {c.revisor_nome && ` · ${c.revisores?.length ? "revisores" : "revisor"}: ${nomesRevisores(c)}`}
                       {textoPagadores(c.pagadores) && ` · ${textoPagadores(c.pagadores)}`}
                     </span>
                   </span>

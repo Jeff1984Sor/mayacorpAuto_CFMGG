@@ -84,7 +84,13 @@ class ContratoIn(BaseModel):
     vencimento_modo: str | None = Field(default=None, pattern="^(emissao|dias|dia_mes)$")  # vazio = padrão do escritório
     vencimento_dia: int | None = Field(default=None, ge=0, le=365)
     forma_pagamento: str | None = Field(default=None, pattern="^(boleto|pix|transferencia|cartao|outro)$")
-    revisor_id: int | None = None
+    revisor_id: int | None = None  # o principal: responsável da revisão nova
+    outros_revisores_ids: list[int] | None = None  # os demais; fora do pedido (ou null) = não muda
+
+
+class RevisorOut(BaseModel):
+    id: int
+    nome: str
 
 
 class ContratoOut(Schema):
@@ -109,6 +115,7 @@ class ContratoOut(Schema):
     forma_pagamento: str | None = None
     revisor_id: int | None = None
     revisor_nome: str | None = None
+    revisores: list[RevisorOut] = []  # os demais, além do principal
 
 
 class AreaIn(BaseModel):
@@ -829,6 +836,7 @@ class RevisaoResumoOut(BaseModel):
     de: date
     ate: date
     responsavel_nome: str | None
+    outros_revisores: list[str] = []  # os demais revisores do contrato
     criado_em: str
     qtd_itens: int
     total: Decimal

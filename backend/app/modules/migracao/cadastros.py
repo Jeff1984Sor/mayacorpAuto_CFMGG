@@ -2,7 +2,7 @@
 
     uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
         [--profissionais <arq>] [--clientes <arq>] [--areas <arq> [--so-estas-areas]]
-        [--contratos <arq> [--sem-emissora]] [--dry-run]
+        [--contratos <arq> [--sem-emissora]] [--revisores <arq>] [--dry-run]
 
 O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario`, `cliente`, `area` e `contrato`, chave = código): é por ele
 que os próximos arquivos (contratos, casos, horas) acham o registro. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
@@ -26,7 +26,7 @@ from app.core import perfis, tenancy
 from app.core.documentos import cpf_valido, documento_valido, so_digitos
 from app.core.models import Cargo, Usuario
 from app.core.schemas import LOGIN_RE
-from app.modules.faturamento import listas
+from app.modules.faturamento import contrato_cobranca, listas
 from app.modules.faturamento.models import AreaAtuacao, Contrato, TabelaPreco, TabelaPrecoItem
 from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
@@ -702,6 +702,58 @@ def importar_contratos(db: Session, tenant_id: int, origem: list[ContratoOrigem]
     return r
 
 
+# ---------------------------------------------------------------- revisores do contrato
+def ler_revisores(conteudo: str) -> dict[str, list[str]]:
+    """Contrato → revisores, na ordem do cadastro (cdContratoRevisor), sem repetir."""
+    linhas = _celulas(conteudo)
+    cab = [chave_nome(c) for c in linhas[0]] if linhas else []
+    if cab[:3] != ["cdcontratorevisor", "cdcontrato", "cdfuncionario"]:
+        raise CadastroInvalido("Esperava as colunas cdContratoRevisor, cdContrato e cdFuncionario.")
+    regs = [[c.strip() for c in ln[:3]] for ln in linhas[1:] if any(c.strip() for c in ln)]
+    if ruim := next((x for x in regs if len(x) != 3 or not all(c.isdigit() for c in x)), None):
+        raise CadastroInvalido(f"Linha inválida: {ruim}.")
+    saida: dict[str, list[str]] = {}
+    for _, contrato, pessoa in sorted(regs, key=lambda x: int(x[0])):
+        lista = saida.setdefault(contrato, [])
+        if pessoa not in lista:
+            lista.append(pessoa)
+    if not saida:
+        raise CadastroInvalido("Nenhum revisor no arquivo.")
+    return saida
+
+
+def importar_revisores(db: Session, tenant_id: int, origem: dict[str, list[str]]) -> Resultado:
+    """Não dá commit. O principal é o responsável que o contrato já tinha, se ele estiver entre os revisores; senão, o
+    1º da lista. Inativo não vira revisor. Contrato que já tem mais de um revisor não muda."""
+    r = Resultado()
+    refs = {(x.entidade, x.chave): x.registro_id for x in db.scalars(select(MigReferencia).where(
+        MigReferencia.tenant_id == tenant_id, MigReferencia.entidade.in_(("usuario", "contrato"))))}
+    ativos = set(db.scalars(select(Usuario.id).where(Usuario.tenant_id == tenant_id, Usuario.ativo)))
+    contratos = {c.id: c for c in db.scalars(select(Contrato).where(Contrato.tenant_id == tenant_id))}
+    for codigo, pessoas in origem.items():
+        c = contratos.get(refs.get(("contrato", codigo), 0))
+        if c is None:
+            r.ressalvas.append(f"contrato {codigo} não importado: revisores {', '.join(pessoas)} ficaram de fora")
+            continue
+        ids = [refs.get(("usuario", p)) for p in pessoas]
+        fora = [p for p, i in zip(pessoas, ids, strict=True) if i not in ativos]
+        if fora:
+            r.ressalvas.append(f"contrato {codigo} {c.nome}: revisor {', '.join(fora)} inativo ou não cadastrado; ficou de fora")
+        ids = [i for i in ids if i in ativos]
+        tinha = [c.revisor_id, *(x.usuario_id for x in c.outros_revisores)]
+        if len(tinha) > 1 or not ids or tinha == ids:
+            r.iguais += 1
+            continue
+        if c.revisor_id not in ids:
+            if c.revisor_id:
+                r.linhas.append(f"{codigo} → {c.nome}: o responsável não era revisor; o principal passa a ser o 1º da lista")
+            c.revisor_id = ids[0]
+        contrato_cobranca.definir_revisores(c, ids)
+        r.novas += 1
+    db.flush()
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
@@ -719,9 +771,10 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--so-estas-areas", action="store_true", help="desativa as áreas que não estão no arquivo")
     ap.add_argument("--contratos", help="contratos da origem, com cabeçalho (cdContrato, cdCliente, dsTitulo, cdSituacaoContrato...)")
     ap.add_argument("--sem-emissora", action="store_true", help="deixa a empresa emissora dos contratos vazia (preenche numa próxima rodada)")
+    ap.add_argument("--revisores", help="revisores dos contratos: cdContratoRevisor, cdContrato e cdFuncionario, com cabeçalho")
     a = ap.parse_args(argv)
-    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas or a.contratos):
-        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas e/ou --contratos")
+    if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas or a.contratos or a.revisores):
+        ap.error("informe --categorias, --tabelas, --profissionais, --clientes, --areas, --contratos e/ou --revisores")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -749,6 +802,8 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
             if a.contratos:
                 contratos = ler_contratos(Path(a.contratos).read_text(encoding="utf-8"))
                 feitos.append(("contratos", importar_contratos(db, t, contratos, not a.sem_emissora)))
+            if a.revisores:
+                feitos.append(("revisores", importar_revisores(db, t, ler_revisores(Path(a.revisores).read_text(encoding="utf-8")))))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e

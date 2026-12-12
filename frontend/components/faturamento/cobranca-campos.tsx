@@ -1,8 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Plus, X } from "lucide-react";
+import { useState } from "react";
 
 import { NativeSelect } from "@/components/mayacorp/form";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { FORMAS, type ModoVencimento, type Vencimento } from "@/lib/cobranca";
@@ -101,20 +104,30 @@ export function RevisorSelect({
   valor,
   onChange,
   vazio = "Quem enviar para revisão",
+  menos = [],
+  rotulo,
 }: {
   id: string;
   valor: number | null;
   onChange: (v: number | null) => void;
   vazio?: string;
+  /** quem não deve aparecer (já escolhido em outro campo) */
+  menos?: number[];
+  rotulo?: string;
 }) {
   const q = useQuery({
     queryKey: ["fat", "profissionais"],
     queryFn: () => api.get<ProfissionalOut[]>("/faturamento/profissionais"),
     staleTime: 60_000,
   });
-  const lista = (q.data ?? []).filter((p) => (p.ativo && p.acesso_sistema) || p.id === valor);
+  const lista = (q.data ?? []).filter((p) => p.id === valor || (p.ativo && p.acesso_sistema && !menos.includes(p.id)));
   return (
-    <NativeSelect id={id} value={valor ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+    <NativeSelect
+      id={id}
+      aria-label={rotulo}
+      value={valor ?? ""}
+      onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+    >
       <option value="">{vazio}</option>
       {lista.map((p) => (
         <option key={p.id} value={p.id}>
@@ -122,5 +135,68 @@ export function RevisorSelect({
         </option>
       ))}
     </NativeSelect>
+  );
+}
+
+/** Revisores do contrato: o principal e, se houver, os demais (um por linha). */
+export function RevisoresCampo({
+  id,
+  principal,
+  outros,
+  onChange,
+}: {
+  id: string;
+  principal: number | null;
+  outros: number[];
+  onChange: (principal: number | null, outros: number[]) => void;
+}) {
+  const [novo, setNovo] = useState(false);
+  const todos = principal ? [principal, ...outros] : outros;
+  const remover = (uid: number) => onChange(principal, outros.filter((o) => o !== uid));
+  return (
+    <div className="space-y-2">
+      {/* tirar o principal promove o próximo: nunca sobram revisores sem um principal */}
+      <RevisorSelect
+        id={id}
+        valor={principal}
+        menos={outros}
+        onChange={(v) => (v ? onChange(v, outros) : onChange(outros[0] ?? null, outros.slice(1)))}
+      />
+      {outros.map((uid, i) => (
+        <div key={uid} className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <RevisorSelect
+              id={`${id}-${i + 2}`}
+              rotulo={`${i + 2}º revisor`}
+              valor={uid}
+              menos={todos}
+              vazio="Remover"
+              onChange={(v) => (v ? onChange(principal, outros.map((o) => (o === uid ? v : o))) : remover(uid))}
+            />
+          </div>
+          <Button type="button" variant="ghost" size="icon" aria-label={`Remover o ${i + 2}º revisor`} onClick={() => remover(uid)}>
+            <X />
+          </Button>
+        </div>
+      ))}
+      {principal && novo && (
+        <RevisorSelect
+          id={`${id}-novo`}
+          rotulo="Novo revisor"
+          valor={null}
+          menos={todos}
+          vazio="Escolha o revisor"
+          onChange={(v) => {
+            if (v) onChange(principal, [...outros, v]);
+            setNovo(false);
+          }}
+        />
+      )}
+      {principal && !novo && (
+        <Button type="button" variant="ghost" size="sm" className="-ml-2 h-7 text-xs" onClick={() => setNovo(true)}>
+          <Plus /> Adicionar revisor
+        </Button>
+      )}
+    </div>
   );
 }

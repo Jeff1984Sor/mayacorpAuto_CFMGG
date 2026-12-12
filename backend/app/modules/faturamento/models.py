@@ -143,6 +143,9 @@ class Contrato(Base, Timestamped):
     casos: Mapped[list["Caso"]] = relationship(back_populates="contrato", order_by="Caso.numero")
     pagadores: Mapped[list["ContratoPagador"]] = relationship(
         back_populates="contrato", cascade="all, delete-orphan", order_by="ContratoPagador.ordem")
+    # além do principal (revisor_id): também veem a revisão do contrato entre as deles e podem aprovar
+    outros_revisores: Mapped[list["ContratoRevisor"]] = relationship(
+        cascade="all, delete-orphan", order_by="ContratoRevisor.ordem")
 
     __table_args__ = (UniqueConstraint("tenant_id", "numero", name="uq_fat_contrato_numero"),)
 
@@ -168,6 +171,21 @@ class ContratoPagador(Base):
     tomador = relationship("Tomador")
 
     __table_args__ = (UniqueConstraint("contrato_id", "tomador_id", name="uq_fat_contrato_pagador"),)
+
+
+class ContratoRevisor(Base):
+    """Os demais revisores do contrato (o principal é `Contrato.revisor_id` e nunca se repete aqui)."""
+
+    __tablename__ = "fat_contrato_revisor"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contrato_id: Mapped[int] = mapped_column(ForeignKey("fat_contrato.id", ondelete="CASCADE"), index=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuario.id", ondelete="CASCADE"), index=True)
+    ordem: Mapped[int] = mapped_column(Integer, default=0)
+
+    usuario = relationship("Usuario")
+
+    __table_args__ = (UniqueConstraint("contrato_id", "usuario_id", name="uq_fat_contrato_revisor"),)
 
 
 class AreaAtuacao(Base, Timestamped):

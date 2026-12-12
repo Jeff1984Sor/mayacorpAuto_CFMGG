@@ -73,6 +73,8 @@ export interface ContratoIn {
   forma_pagamento?: string | null;
   /** responsável da revisão nova deste contrato */
   revisor_id?: number | null;
+  /** os demais revisores, além do principal (fora do pedido = não muda) */
+  outros_revisores_ids?: number[];
 }
 
 export interface ContratoOut extends Omit<ContratoIn, "pagadores"> {
@@ -84,7 +86,12 @@ export interface ContratoOut extends Omit<ContratoIn, "pagadores"> {
   qtd_casos: number;
   qtd_regras: number;
   revisor_nome?: string | null;
+  revisores?: { id: number; nome: string }[];
 }
+
+/** "Ana, Beto": o principal primeiro */
+export const nomesRevisores = (c: Pick<ContratoOut, "revisor_nome" | "revisores">) =>
+  [c.revisor_nome, ...(c.revisores ?? []).map((r) => r.nome)].filter(Boolean).join(", ");
 
 export type Polo = "ativo" | "passivo" | "terceiro" | "consultivo";
 export type TipoCaso = "consultivo" | "administrativo" | "judicial_estadual" | "judicial_federal" | "judicial_trabalhista";
@@ -551,6 +558,7 @@ export interface RevisaoResumo {
   de: string;
   ate: string;
   responsavel_nome: string | null;
+  outros_revisores: string[];
   criado_em: string;
   qtd_itens: number;
   total: Decimal;

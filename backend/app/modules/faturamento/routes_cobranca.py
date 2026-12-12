@@ -128,6 +128,7 @@ def alterar_lote(dados: LoteContratosIn, ctx: Operador):
         for k in ("emissora_id", "tabela_preco_id", "forma_pagamento", "revisor_id", "data_fim", "ativo", "observacao"):
             if k in ligados:
                 setattr(c, k, getattr(campos, k))
+        cc.definir_revisores(c)
         if vencimento:
             c.vencimento_modo = campos.vencimento_modo or None
             c.vencimento_dia = campos.vencimento_dia if c.vencimento_modo in ("dias", "dia_mes") else None
@@ -385,6 +386,7 @@ def alterar_cobranca_revisao(rid: int, dados: CobrancaIn, ctx: Operador):
         r.responsavel_id = dados.responsavel_id
         if dados.aplicar_contrato:
             c.revisor_id = dados.responsavel_id
+            cc.definir_revisores(c)
             no_contrato.append("revisor")
         if caso:
             antes_caso = caso.revisor_id

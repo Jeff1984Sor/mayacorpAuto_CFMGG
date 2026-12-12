@@ -144,7 +144,7 @@ export default function RevisoesPage() {
                         <p className="font-mono font-semibold tabular-nums">{moeda(r.total)}</p>
                         <Diferenca total={r.total} original={r.total_original} />
                       </td>
-                      <td className="px-3 py-3 text-muted-foreground">{r.responsavel_nome ?? "—"}</td>
+                      <td className="px-3 py-3 text-muted-foreground">{[r.responsavel_nome, ...r.outros_revisores].filter(Boolean).join(", ") || "—"}</td>
                       <td className="px-3 py-3">
                         <IaBadge nota={r.nota_ia} />
                       </td>

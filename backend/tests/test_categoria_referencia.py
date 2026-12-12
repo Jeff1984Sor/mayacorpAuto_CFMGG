@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app.core.db import SessionLocal
 from app.core.models import Cargo, Tenant, Usuario
 from app.modules.faturamento import listas
-from app.modules.faturamento.models import AreaAtuacao, Contrato, TabelaPreco
+from app.modules.faturamento.models import AreaAtuacao, Contrato, Revisao, TabelaPreco
 from app.modules.faturamento.tipos_caso import ListaItem
 from app.modules.migracao import cadastros
 from app.modules.migracao.models import MigReferencia
@@ -257,3 +257,75 @@ def test_importa_contratos_com_o_numero_de_origem(cliente):  # noqa: F811
         db.rollback()
     with pytest.raises(cadastros.CadastroInvalido):
         cadastros.ler_contratos(CAB_CON + "1\t1\tX\t\t2\t\t\t5\t\t51\t1\n")
+
+
+def test_revisores_do_contrato_principal_e_demais(cliente):  # noqa: F811
+    arq = "cdContratoRevisor\tcdContrato\tcdFuncionario\n" + "".join(f"{i}\t{c}\t{p}\n" for i, (c, p) in enumerate(
+        [("8801", "1"), ("8801", "2"), ("8801", "1"), ("8802", "1"), ("8803", "9"), ("8803", "2"), ("8899", "1"), ("8804", "2"), ("8804", "1"), ("8804", "3")], 1))
+    origem = cadastros.ler_revisores(arq)
+    assert origem["8801"] == ["1", "2"] and origem["8804"] == ["2", "1", "3"]  # repetido entra uma vez só
+    with SessionLocal() as db:
+        t = Tenant(nome="Escritório dos revisores", slug="refr-revisores")
+        db.add(t)
+        db.flush()
+        cli = Tomador(tenant_id=t.id, tipo="PJ", nome="Refr Cliente", emails=[])
+        us = {k: Usuario(tenant_id=t.id, nome=f"Refr {k}", email=f"u{k}@refr.com.br", ativo=k != "9") for k in "1239"}
+        db.add_all([cli, *us.values()])
+        db.flush()
+        cs = {n: Contrato(tenant_id=t.id, numero=int(n), tomador_id=cli.id, nome=f"Refr {n}", revisor_id=us[r].id)
+              for n, r in (("8801", "2"), ("8802", "3"), ("8803", "2"), ("8804", "1"))}
+        db.add_all(cs.values())
+        db.flush()
+        db.add_all([MigReferencia(tenant_id=t.id, entidade="usuario", chave=k, registro_id=u.id) for k, u in us.items()]
+                   + [MigReferencia(tenant_id=t.id, entidade="contrato", chave=n, registro_id=c.id) for n, c in cs.items()])
+        db.flush()
+        r = cadastros.importar_revisores(db, t.id, origem)
+
+        def quem(n):
+            db.refresh(cs[n])
+            return [cs[n].revisor_id, *(x.usuario_id for x in cs[n].outros_revisores)]
+
+        u = {k: x.id for k, x in us.items()}
+        assert quem("8801") == [u["2"], u["1"]]  # o responsável segue como principal
+        assert quem("8802") == [u["1"]]  # o responsável não era revisor
+        assert quem("8803") == [u["2"]]  # inativo não vira revisor
+        assert quem("8804") == [u["1"], u["2"], u["3"]]
+        assert any("8899" in x for x in r.ressalvas) and any("8803" in x and "9" in x for x in r.ressalvas)
+        r = cadastros.importar_revisores(db, t.id, origem)
+        assert r.novas == 0 and quem("8804") == [u["1"], u["2"], u["3"]]
+        db.rollback()
+
+
+def test_contrato_com_varios_revisores_na_api(cliente):  # noqa: F811
+    h = _login(cliente)
+    tid = cliente.post("/api/nfse/tomadores", headers=h, json={"tipo": "PJ", "nome": "Refv Cliente", "emails": []}).json()["id"]
+    with SessionLocal() as db:
+        t = db.scalars(select(Tenant).order_by(Tenant.id)).first().id
+        us = [Usuario(tenant_id=t, nome=f"Refv {n}", email=f"{n}@refv.com.br", acesso_sistema=True) for n in "abc"]
+        db.add_all(us)
+        db.commit()
+        a, b, c = (x.id for x in us)
+    base = {"tomador_id": tid, "nome": "Refv contrato"}
+    k = cliente.post("/api/faturamento/contratos", headers=h, json={**base, "revisor_id": a, "outros_revisores_ids": [b, a, b]}).json()
+    assert k["revisor_id"] == a and [x["id"] for x in k["revisores"]] == [b]
+    url = f"/api/faturamento/contratos/{k['id']}"
+    k = cliente.put(url, headers=h, json=base).json()  # quem não manda os revisores não apaga
+    assert k["revisor_id"] == a and [x["nome"] for x in k["revisores"]] == ["Refv b"]
+    k = cliente.put(url, headers=h, json={**base, "revisor_id": None, "outros_revisores_ids": [c, b]}).json()
+    assert k["revisor_id"] == c and [x["id"] for x in k["revisores"]] == [b]  # sem principal, o primeiro assume
+    r = cliente.post("/api/faturamento/contratos/alterar-lote", headers=h, json={"ids": [k["id"]], "campos": {"revisor_id": b}})
+    assert r.status_code == 200
+    k = cliente.get(url, headers=h).json()
+    assert k["revisor_id"] == b and k["revisores"] == []  # o principal nunca se repete entre os demais
+    k = cliente.put(url, headers=h, json={**base, "revisor_id": a, "outros_revisores_ids": [c]}).json()
+    hoje = date.today()
+    with SessionLocal() as db:
+        db.add(Revisao(tenant_id=t, numero=98765, contrato_id=k["id"], tomador_id=tid, aba="honorarios", de=hoje, ate=hoje, responsavel_id=a))
+        db.commit()
+
+    def minhas(uid):
+        return [x for x in cliente.get("/api/faturamento/revisoes", headers=h, params={"responsavel_id": uid}).json() if x["numero"] == 98765]
+
+    assert minhas(a)[0]["outros_revisores"] == ["Refv c"] and minhas(c) and not minhas(b)
+    assert cliente.put(url, headers=h, json={**base, "outros_revisores_ids": [999999]}).status_code == 400
+    cliente.delete(url, headers=h)

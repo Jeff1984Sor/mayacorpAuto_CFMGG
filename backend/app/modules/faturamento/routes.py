@@ -9,13 +9,22 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import selectinload
 
 from app.core import tenancy
 from app.core.deps import Admin, Ctx, Operador
 from app.core.models import Cargo, Usuario
 from app.core.schemas import Mensagem
 from app.modules.faturamento import casos as regras_caso
-from app.modules.faturamento import despesa_conta, listas, reembolsos, service, titulo_caso, ts_periodos
+from app.modules.faturamento import (
+    contrato_cobranca,
+    despesa_conta,
+    listas,
+    reembolsos,
+    service,
+    titulo_caso,
+    ts_periodos,
+)
 from app.modules.faturamento.judiciario import INSTANCIAS
 from app.modules.faturamento.models import (
     ROTULO_TIPO_CASO,
@@ -26,6 +35,7 @@ from app.modules.faturamento.models import (
     Caso,
     Contrato,
     ContratoPagador,
+    ContratoRevisor,
     Despesa,
     FaturaItem,
     Frequencia,
@@ -78,6 +88,7 @@ from app.modules.faturamento.schemas import (
     RegraIn,
     RegraOut,
     ResumoCasoOut,
+    RevisorOut,
     TabelaIn,
     TabelaOut,
     TimesheetIn,
@@ -176,6 +187,7 @@ def _contrato_out(ctx, c: Contrato) -> ContratoOut:
     tabela = ctx.db.get(TabelaPreco, c.tabela_preco_id) if c.tabela_preco_id else None
     revisor = ctx.db.get(Usuario, c.revisor_id) if c.revisor_id else None
     return ContratoOut(**campos, tomador_nome=c.tomador.nome if c.tomador else "", tabela_preco_nome=tabela.nome if tabela else None,
+                       revisores=[RevisorOut(id=x.usuario_id, nome=x.usuario.nome) for x in c.outros_revisores if x.usuario_id != c.revisor_id],
                        revisor_nome=revisor.nome if revisor else None, pagadores=_pagadores_out(c), qtd_casos=len(c.casos), qtd_regras=len([r for r in c.regras if r.ativo]))
 
 
@@ -191,6 +203,9 @@ def contratos(ctx: Ctx, tomador_id: int | None = None, q: str | None = None, ati
         sel = sel.where(or_(*conds))
     if ativos is not None:
         sel = sel.where(Contrato.ativo == ativos)
+    sel = sel.options(selectinload(Contrato.tomador), selectinload(Contrato.casos), selectinload(Contrato.regras),
+                      selectinload(Contrato.pagadores).selectinload(ContratoPagador.tomador),
+                      selectinload(Contrato.outros_revisores).selectinload(ContratoRevisor.usuario))
     return [_contrato_out(ctx, c) for c in ctx.db.scalars(sel.order_by(Contrato.numero.desc()))]
 
 
@@ -209,14 +224,13 @@ def _validar_contrato(ctx, dados: ContratoIn):
         _get(ctx, Tomador, p.tomador_id, "Pagador")
     if dados.pagadores and sum(p.percentual for p in dados.pagadores) != 100:
         raise HTTPException(400, "A divisão entre os pagadores precisa somar 100%.")
-    from app.modules.faturamento import contrato_cobranca
-
     try:
         contrato_cobranca.validar_vencimento(dados.vencimento_modo, dados.vencimento_dia)
     except contrato_cobranca.CobrancaInvalida as e:
         raise HTTPException(400, str(e)) from e
-    if dados.revisor_id and not ((u := ctx.db.get(Usuario, dados.revisor_id)) and u.tenant_id == ctx.tenant_id):
-        raise HTTPException(400, "Revisor não encontrado.")
+    for uid in filter(None, [dados.revisor_id, *(dados.outros_revisores_ids or [])]):
+        if not ((u := ctx.db.get(Usuario, uid)) and u.tenant_id == ctx.tenant_id):
+            raise HTTPException(400, "Revisor não encontrado.")
 
 
 def _salvar_pagadores(c: Contrato, dados: ContratoIn) -> None:
@@ -237,8 +251,9 @@ def _salvar_pagadores(c: Contrato, dados: ContratoIn) -> None:
 def criar_contrato(dados: ContratoIn, ctx: Operador):
     _validar_contrato(ctx, dados)
     numero = (ctx.db.scalar(select(func.max(Contrato.numero)).where(Contrato.tenant_id == ctx.tenant_id)) or 0) + 1
-    c = Contrato(tenant_id=ctx.tenant_id, numero=numero, **dados.model_dump(exclude={"pagadores"}))
+    c = Contrato(tenant_id=ctx.tenant_id, numero=numero, **dados.model_dump(exclude={"pagadores", "outros_revisores_ids"}))
     _salvar_pagadores(c, dados)
+    contrato_cobranca.definir_revisores(c, dados.outros_revisores_ids)
     ctx.db.add(c)
     ctx.db.flush()
     ctx.auditar("faturamento.contrato.criar", "fat_contrato", c.id, descricao=f"#{c.numero} {c.nome}")
@@ -258,9 +273,10 @@ def alterar_contrato(cid: int, dados: ContratoIn, ctx: Operador):
     _validar_contrato(ctx, dados)
     # cobrança: só muda o que veio no pedido (telas e importações antigas não apagam)
     cobranca = {"vencimento_modo", "vencimento_dia", "forma_pagamento", "revisor_id"} - dados.model_fields_set
-    for k, v in dados.model_dump(exclude={"pagadores", *cobranca}).items():
+    for k, v in dados.model_dump(exclude={"pagadores", "outros_revisores_ids", *cobranca}).items():
         setattr(c, k, v)
     _salvar_pagadores(c, dados)
+    contrato_cobranca.definir_revisores(c, dados.outros_revisores_ids)
     ctx.auditar("faturamento.contrato.alterar", "fat_contrato", c.id, descricao=f"#{c.numero} {c.nome}")
     ctx.db.commit()
     ctx.db.refresh(c)
@@ -461,8 +477,6 @@ def casos(ctx: Ctx, contrato_id: int | None = None, tomador_id: int | None = Non
         if q.strip().isdigit():
             conds.append(Caso.numero == int(q))
         sel = sel.where(or_(*conds))
-    from sqlalchemy.orm import selectinload
-
     achados = [c for c in ctx.db.scalars(sel.options(selectinload(Caso.equipe), selectinload(Caso.itens_lista))
                                          .order_by(Caso.numero.desc()).limit(500)) if regras_caso.pode_ver(ctx, c)]
     lote = regras_caso.preparar_lista(ctx, achados)

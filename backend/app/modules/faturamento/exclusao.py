@@ -13,6 +13,7 @@ from app.modules.faturamento.models import (
     Caso,
     Contrato,
     ContratoPagador,
+    ContratoRevisor,
     Despesa,
     RegraCobranca,
     Revisao,
@@ -90,6 +91,7 @@ def excluir_cliente(db: Session, t: Tomador) -> list[str]:
     if contratos:
         db.query(RegraCobranca).filter(RegraCobranca.contrato_id.in_(contratos)).delete(synchronize_session=False)
         db.query(ContratoPagador).filter(ContratoPagador.contrato_id.in_(contratos)).delete(synchronize_session=False)
+        db.query(ContratoRevisor).filter(ContratoRevisor.contrato_id.in_(contratos)).delete(synchronize_session=False)
         db.query(Contrato).filter(Contrato.id.in_(contratos)).delete(synchronize_session=False)
     db.query(ParametroFiscal).filter(ParametroFiscal.tomador_id == t.id).delete(synchronize_session=False)
     db.query(CampoAdicional).filter(CampoAdicional.tomador_id == t.id).delete(synchronize_session=False)
