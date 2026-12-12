@@ -1,10 +1,10 @@
-"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço e profissionais).
+"""Cadastros do sistema anterior que vêm com código próprio (categorias, tabelas de preço, profissionais e clientes).
 
     uv run python -m app.modules.migracao.cadastros --escritorio <slug> [--categorias <arq>] [--tabelas <arq>]
-        [--profissionais <arq>] [--dry-run]
+        [--profissionais <arq>] [--clientes <arq>] [--dry-run]
 
-O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco` e `usuario`, chave = código): é por ele que os próximos arquivos
-(profissionais, tabelas, horas) acham a categoria. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
+O código de origem fica em `mig_referencia` (entidades `cargo`, `tabela_preco`, `usuario` e `cliente`, chave = código): é por ele
+que os próximos arquivos (contratos, casos, horas) acham o registro. Pode rodar de novo: só acrescenta, e nunca troca um valor que o
 escritório já tenha definido."""
 
 import argparse
@@ -17,17 +17,21 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import perfis, tenancy
-from app.core.documentos import cpf_valido, so_digitos
+from app.core.documentos import cpf_valido, documento_valido, so_digitos
 from app.core.models import Cargo, Usuario
 from app.core.schemas import LOGIN_RE
 from app.modules.faturamento.models import TabelaPreco, TabelaPrecoItem
 from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh import service as rh
+from app.modules.rpa_nfse.models import Tomador
+from app.modules.rpa_nfse.schemas import ContatoIn
+from app.modules.rpa_nfse.validator import UFS
 
 
 class CadastroInvalido(ValueError):
@@ -358,6 +362,195 @@ def importar_profissionais(db: Session, tenant_id: int, origem: list[Profissiona
     return r
 
 
+# ---------------------------------------------------------------- clientes
+COLUNAS_CLIENTE = ["situacao", "tipo", "grupo", "cdcliente", "nome", "cpf", "cnpj", "endereco", "bairro", "cidade", "estado", "cep",
+                   "pais", "telefone", "contato", "e mail"]
+# erros de digitação da origem em que só existe uma leitura possível
+_CIDADES = {"sao paulo9": "São Paulo", "sao paulo sp": "São Paulo", "sao paulo": "São Paulo", "barueiri": "Barueri",
+            "riberao preto": "Ribeirão Preto"}
+
+
+@dataclass
+class ClienteOrigem:
+    codigo: str | None  # None = a origem não trouxe (#N/D)
+    nome: str
+    tipo: str
+    ativo: bool
+    doc: str | None
+    endereco: dict[str, str | None]
+    contatos: list[dict] = field(default_factory=list)
+    origem: dict = field(default_factory=dict)  # os valores como vieram
+    ressalvas: list[str] = field(default_factory=list)
+
+
+def _vazio(v: str) -> str:
+    """"[SEM BAIRRO]", "[Sem Grupo]", "[Sem CNPJ]": a origem escreve isso no lugar do campo vazio."""
+    return "" if re.fullmatch(r"\[\s*sem\b.*\]", v, re.I) else v
+
+
+def _endereco_cliente(x: dict[str, str], avisos: list[str]) -> dict[str, str | None]:
+    """"Av X, 900, Conj 31 e 32" → logradouro, número e complemento."""
+    partes = [p.strip() for p in _vazio(x["endereco"]).split(",") if p.strip()]
+    pos = next((i for i, p in enumerate(partes) if i and re.fullmatch(r"[\d.]+|s/?n[º°]?", p, re.I)), None)
+    if pos is None:
+        rua, numero, compl = ", ".join(partes), "", ""
+        if rua:
+            avisos.append(f"endereço “{rua}” sem número")
+    else:
+        rua, numero, compl = ", ".join(partes[:pos]), partes[pos], ", ".join(partes[pos + 1:])
+    if len(compl) > 60:
+        avisos.append(f"complemento cortado em 60 letras: {compl}")
+    cidade = _vazio(x["cidade"])
+    cidade = _CIDADES.get(chave_nome(cidade), cidade)
+    uf = _vazio(x["estado"])
+    uf = "SP" if chave_nome(uf) == "sao paulo" else uf.upper()
+    if cidade == "São Paulo" and uf != "SP":
+        if uf:
+            avisos.append(f"estado {uf} trocado por SP (a cidade é São Paulo)")
+        uf = "SP"
+    if uf and uf not in UFS:
+        avisos.append(f"estado {uf} não é do Brasil: ficou vazio")
+        uf = ""
+    cep = so_digitos(_vazio(x["cep"]))
+    if not cep:
+        avisos.append("sem CEP")
+    elif len(cep) != 8 or cep < "01000000":
+        avisos.append(f"CEP {x['cep']} não existe: ficou vazio")
+        cep = ""
+    return {"cep": cep or None, "logradouro": rua[:150] or None, "numero": numero[:10] or None, "complemento": compl[:60] or None,
+            "bairro": _vazio(x["bairro"])[:80] or None, "cidade": cidade[:80] or None, "uf": uf or None}
+
+
+def _contato_cliente(x: dict[str, str], avisos: list[str]) -> dict | None:
+    """A pessoa de contato da linha, no formato do cadastro. O telefone vem sem DDD e fica como veio."""
+    nome, fone, bruto = _vazio(x["contato"]), so_digitos(_vazio(x["telefone"])), _vazio(x["e mail"])
+    if not (nome or fone or bruto):
+        return None
+    email = re.sub(r"\.com\.b$", ".com.br", bruto.lower().strip(" .,;<>")) or None
+    if fone and len(fone) < 8:
+        avisos.append(f"telefone {fone} incompleto: ficou só no contato")
+    celular = len(fone) in (9, 11) and fone[-9] == "9"
+    fones = {"telefone": None if celular else fone or None, "celular": fone if celular else None}
+    nome = (nome if len(nome) > 1 else email or "Contato")[:150]
+    try:
+        contato = ContatoIn(nome=nome, email=email, **fones)
+    except ValidationError:  # o mesmo critério da tela
+        avisos.append(f"e-mail “{bruto}” inválido: ficou só na observação do contato")
+        contato = ContatoIn(nome=nome, observacao=f"E-mail no sistema anterior: {bruto}"[:300], **fones)
+    else:
+        if email and email != bruto.lower():
+            avisos.append(f"e-mail “{bruto}” corrigido para {email}")
+    return contato.model_dump(mode="json")
+
+
+def ler_clientes(conteudo: str) -> list[ClienteOrigem]:
+    """Uma linha por contato: o cliente é um só por `cdCliente`, e cada linha repetida é mais um contato dele."""
+    linhas = _celulas(conteudo)
+    cab = [chave_nome(c) for c in linhas[0]] if linhas else []
+    if falta := [c for c in COLUNAS_CLIENTE if c not in cab]:
+        raise CadastroInvalido(f"Faltam colunas: {', '.join(falta)}.")
+    clientes: dict[str, ClienteOrigem] = {}
+    for n, ln in enumerate(linhas[1:], start=2):
+        if not any(c.strip() for c in ln):
+            continue
+        if len(ln) != len(cab):
+            raise CadastroInvalido(f"Linha {n}: {len(ln)} colunas, o cabeçalho tem {len(cab)}.")
+        x = {k: " ".join(v.split()) for k, v in zip(cab, ln, strict=True)}
+        codigo, nome, tipo, situacao = x["cdcliente"], x["nome"], x["tipo"].upper(), chave_nome(x["situacao"])
+        if len(nome) < 2 or tipo not in ("PF", "PJ") or situacao not in ("ativo", "inativo"):
+            raise CadastroInvalido(f"Linha {n}: nome, tipo ou situação inválido.")
+        doc = so_digitos(_vazio(x["cpf" if tipo == "PF" else "cnpj"]))
+        if doc and (len(doc) != (11 if tipo == "PF" else 14) or not documento_valido(doc)):
+            raise CadastroInvalido(f"Linha {n}: documento {doc} de {nome} não confere.")
+        if not codigo.isdigit():
+            codigo = ""
+        chave = codigo or doc or f"nome:{chave_nome(nome)}"
+        c = clientes.get(chave)
+        if c is None:
+            avisos: list[str] = [] if doc else [f"sem {'CPF' if tipo == 'PF' else 'CNPJ'}"]
+            if not codigo:
+                avisos.append(f"a origem não trouxe o código ({x['cdcliente'] or 'vazio'})")
+            c = clientes[chave] = ClienteOrigem(codigo=codigo or None, nome=nome[:200], tipo=tipo, ativo=situacao == "ativo", doc=doc or None,
+                                                endereco=_endereco_cliente(x, avisos), ressalvas=avisos,
+                                                origem={k: x[k] for k in ("grupo", "endereco", "bairro", "cidade", "estado", "cep", "pais")})
+        elif (chave_nome(c.nome), c.tipo, c.ativo, c.doc or "") != (chave_nome(nome), tipo, situacao == "ativo", doc):
+            raise CadastroInvalido(f"Linha {n}: o cliente {codigo} aparece com nome, documento ou situação diferentes.")
+        elif any(chave_nome(c.origem[k]) != chave_nome(x[k]) for k in ("endereco", "cep")):
+            c.ressalvas.append(f"outro endereço numa linha repetida (ficou o primeiro): {x['endereco']}")
+        contato = _contato_cliente(x, c.ressalvas)
+        if contato and contato not in c.contatos:
+            c.contatos.append(contato)
+    if not clientes:
+        raise CadastroInvalido("Nenhum cliente no arquivo.")
+    docs = [c.doc for c in clientes.values() if c.doc]
+    if repetidos := {d for d in docs if docs.count(d) > 1}:
+        raise CadastroInvalido(f"Mesmo documento em códigos diferentes: {', '.join(c.codigo or c.nome for c in clientes.values() if c.doc in repetidos)}.")
+    return list(clientes.values())
+
+
+def importar_clientes(db: Session, tenant_id: int, origem: list[ClienteOrigem]) -> Resultado:
+    """Não dá commit. Guarda o `cdCliente` e também o documento (ou nome), que é como faturas e casos citam o cliente
+    (ver importar._clientes). Quem já está cadastrado só ganha o código, o que estava vazio e os contatos que faltam."""
+    r = Resultado()
+    refs = {x.chave: x for x in db.scalars(select(MigReferencia).where(MigReferencia.tenant_id == tenant_id,
+                                                                     MigReferencia.entidade == "cliente"))}
+    todos = list(db.scalars(select(Tomador).where(Tomador.tenant_id == tenant_id).order_by(Tomador.id)))
+    por_doc = {t.cpf_cnpj: t for t in todos if t.cpf_cnpj}
+    por_nome = {chave_nome(t.nome): t for t in reversed(todos) if not t.eh_prospect}
+    for o in origem:
+        ident = o.doc or f"nome:{chave_nome(o.nome)}"
+        quem = f"{o.codigo or 'sem código'} → {o.nome}"
+        if (o.codigo or ident) in refs:
+            r.iguais += 1
+            r.linhas.append(f"{quem}: já importado, nada muda")
+            continue
+        r.ressalvas += [f"{o.codigo or 'sem código'} {o.nome}: {a}" for a in o.ressalvas]
+        t = por_doc.get(o.doc) if o.doc else None
+        if t is None:
+            t = por_nome.get(chave_nome(o.nome))
+            if t is not None and o.doc and t.cpf_cnpj:  # mesmo nome, outro documento: é outro cliente
+                t = None
+        if t is not None and t.eh_prospect:
+            from app.modules.crm import service as crm
+
+            crm.converter_automatico(db, t, "migração do sistema anterior")
+        # o e-mail do cliente é para onde vão fatura e nota: só o do 1º contato; os outros ficam nos contatos
+        emails = [c["email"] for c in o.contatos if c["email"]][:1]
+        fone = next((n for c in o.contatos if len(n := c["telefone"] or c["celular"] or "") >= 8), None)
+        fones = [{"numero": fone, "tipo": "celular" if len(fone) in (9, 11) else "comercial", "ramal": None, "descricao": None}] if fone else []
+        if t is None:
+            obs = [f"Grupo no sistema anterior: {o.origem['grupo']}"] if _vazio(o.origem["grupo"]) else []
+            if o.endereco["cidade"] and not o.endereco["uf"]:  # fora do Brasil: estado e código postal não cabem no cadastro
+                obs.append("Endereço no sistema anterior: " + ", ".join(v for k, v in o.origem.items() if k != "grupo" and _vazio(v)))
+            t = Tomador(tenant_id=tenant_id, tipo=o.tipo, nome=o.nome, cpf_cnpj=o.doc, ativo=o.ativo, emails=emails, telefone=fone, telefones=fones,
+                        enderecos=[], contatos=[{**c, "principal": i == 0} for i, c in enumerate(o.contatos)], observacoes="\n".join(obs) or None, **o.endereco)
+            db.add(t)
+            db.flush()
+            r.novas += 1
+            r.linhas.append(f"{quem}: {o.tipo}, {'ativo' if o.ativo else 'inativo'}, {len(o.contatos)} contato(s)")
+        else:
+            if not t.cpf_cnpj:
+                t.cpf_cnpj = o.doc
+            if not t.logradouro:
+                for k, v in o.endereco.items():
+                    setattr(t, k, v)
+            t.emails = t.emails or emails
+            if not t.telefone and fone:
+                t.telefone, t.telefones = fone, fones
+            tem = {chave_nome(c.get("nome")) for c in t.contatos or []}
+            novos = [c for c in o.contatos if chave_nome(c["nome"]) not in tem]
+            t.contatos = [*(t.contatos or []), *({**c, "principal": not tem and i == 0} for i, c in enumerate(novos))]
+            r.ligadas += 1
+            r.linhas.append(f"{quem}: já cadastrado ({t.nome}), ligado ao código; só o que estava vazio foi preenchido")
+        for chave in filter(None, (o.codigo, ident)):
+            if chave not in refs:
+                refs[chave] = MigReferencia(tenant_id=tenant_id, entidade="cliente", chave=chave[:160], registro_id=t.id,
+                                            dados={"nome": o.nome, "codigo": o.codigo, **o.origem})
+                db.add(refs[chave])
+    db.flush()
+    return r
+
+
 def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     import app.controle.sincronia  # noqa: F401  (logins novos entram no catálogo do controle)
     from app.core.db import SessionLocal
@@ -370,9 +563,10 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--tabelas", help="código, tabela, categoria, valor/hora e moeda (com cabeçalho; tabulação ou “;”)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--profissionais", help="funcionários da origem, com cabeçalho (cdFuncionario, dsNome, dsCPF...)")
+    ap.add_argument("--clientes", help="clientes da origem, uma linha por contato, com cabeçalho (cdCliente, Nome, CPF, CNPJ...)")
     a = ap.parse_args(argv)
-    if not (a.categorias or a.tabelas or a.profissionais):
-        ap.error("informe --categorias, --tabelas e/ou --profissionais")
+    if not (a.categorias or a.tabelas or a.profissionais or a.clientes):
+        ap.error("informe --categorias, --tabelas, --profissionais e/ou --clientes")
     esc = None
     if tenancy.multi():
         from app.controle import service as controle
@@ -392,6 +586,8 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
             if a.profissionais:
                 pessoas = ler_profissionais(Path(a.profissionais).read_text(encoding="utf-8"))
                 feitos.append(("profissionais", importar_profissionais(db, t, pessoas)))
+            if a.clientes:
+                feitos.append(("clientes", importar_clientes(db, t, ler_clientes(Path(a.clientes).read_text(encoding="utf-8")))))
         except CadastroInvalido as e:
             db.rollback()
             raise SystemExit(f"Nada foi gravado. {e}") from e

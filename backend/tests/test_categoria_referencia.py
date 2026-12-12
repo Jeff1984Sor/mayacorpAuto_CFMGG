@@ -12,6 +12,7 @@ from app.modules.faturamento.models import TabelaPreco
 from app.modules.migracao import cadastros
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh.models import FichaRH
+from app.modules.rpa_nfse.models import Tomador
 from tests.test_api_fluxo import _login, cliente  # noqa: F401  (fixture)
 
 ARQUIVO = "cdCategoria\tdsNome\tvlHoraTrabalhada\n910\tRef Sócio\t1400.00\n911\tRef Pleno 1\t700.00\n912\tRef Adm\t1.00\n"
@@ -138,3 +139,53 @@ def test_profissional_com_cpf_errado_entra_sem_cpf():
     assert p.cpf is None and "CPF" in p.ressalvas[0]
     with pytest.raises(cadastros.CadastroInvalido):
         cadastros.ler_profissionais(CAB_PROF + _prof(1, "Fulana", "", "") + _prof(1, "Beltrana", "", ""))
+
+
+CAB_CLI = "Situação\tTipo\tGrupo\tcdCliente\tNome\tCPF\tCNPJ\tEndereço\tBairro\tCidade\tEstado\tCEP\tPaís\tTelefone\tContato\tE-mail\n"
+
+
+def _cli(cod, nome, cpf="", cnpj="", contato="Ana", email="ana@refc.com.br", fone="32025077", sit="Ativo", end="Av. Teste, 900, Conj 31", cidade="São Paulo9",
+         uf="São Paulo", cep="04548003  ", grupo="[Sem Grupo]"):
+    tipo = "PF" if cpf else "PJ"
+    return f"{sit}\t{tipo}\t{grupo}\t{cod}\t{nome}\t{cpf}\t{cnpj}\t{end}\t[SEM BAIRRO]\t{cidade}\t{uf}\t{cep}\tBrasil\t{fone}\t{contato}\t{email}\n"
+
+
+def test_importa_clientes_um_por_codigo_com_todos_os_contatos(cliente):  # noqa: F811
+    arq = CAB_CLI + (
+        _cli(9001, "Refc Incorporadora Ltda", cnpj="90735142000190")
+        + _cli(9001, "Refc Incorporadora Ltda", cnpj="90735142000190", contato="Beto", email="beto@refc.com.br,", fone="970282492")
+        + _cli(9001, "Refc Incorporadora Ltda", cnpj="90735142000190")  # linha idêntica não repete o contato
+        + _cli(9002, "Refc Sem Documento Ltda", cnpj="[Sem CNPJ]", email="x@y@z.com", fone="3344", cep="[SEM CEP]", sit="Inativo", grupo="Grupo X")
+        + _cli("#N/D", "Refc Sem Código", cpf="38216455046", cidade="San Mateo", uf="CA", cep="00094403"))
+    with SessionLocal() as db:
+        t = db.scalars(select(Tenant).order_by(Tenant.id)).first().id
+        r = cadastros.importar_clientes(db, t, cadastros.ler_clientes(arq))
+        assert (r.novas, r.ligadas, r.iguais) == (3, 0, 0)
+        db.commit()
+        r = cadastros.importar_clientes(db, t, cadastros.ler_clientes(arq))
+        assert (r.novas, r.ligadas, r.iguais) == (0, 0, 3)
+
+        def por(chave):
+            return db.get(Tomador, db.scalar(select(MigReferencia.registro_id).where(MigReferencia.entidade == "cliente", MigReferencia.chave == chave)))
+
+        a, b, c = por("9001"), por("9002"), por("38216455046")
+        assert por("90735142000190").id == a.id and por("nome:refc sem documento ltda").id == b.id  # como faturas e casos citam o cliente
+        assert [(x["nome"], x["email"], x["telefone"], x["celular"], x["principal"]) for x in a.contatos] == [
+            ("Ana", "ana@refc.com.br", "32025077", None, True), ("Beto", "beto@refc.com.br", None, "970282492", False)]
+        assert a.emails == ["ana@refc.com.br"] and a.telefone == "32025077" and a.pessoa_id and a.ativo
+        assert (a.logradouro, a.numero, a.complemento, a.bairro, a.cidade, a.uf, a.cep) == (
+            "Av. Teste", "900", "Conj 31", None, "São Paulo", "SP", "04548003")
+        assert not b.ativo and b.cpf_cnpj is None and b.cep is None and b.emails == [] and "Grupo X" in b.observacoes
+        assert b.telefone is None and b.telefones == [] and b.contatos[0]["telefone"] == "3344"
+        assert "x@y@z.com" in b.contatos[0]["observacao"]
+        assert c.tipo == "PF" and c.uf is None and c.cep is None and "00094403" in c.observacoes
+        # o código que faltava chega depois: liga no mesmo cliente
+        r = cadastros.importar_clientes(db, t, cadastros.ler_clientes(CAB_CLI + _cli(9003, "Refc Sem Código", cpf="38216455046")))
+        assert (r.novas, r.ligadas) == (0, 1) and por("9003").id == c.id and len(c.contatos) == 1
+
+
+def test_cliente_com_problema_nao_importa():
+    for linhas in (_cli(1, "Um Ltda", cnpj="90735142000191"), _cli(1, "Um Ltda", cnpj="90735142000190") + _cli(2, "Um Ltda", cnpj="90735142000190"),
+                   _cli(1, "Um Ltda") + _cli(1, "Dois Ltda")):
+        with pytest.raises(cadastros.CadastroInvalido):
+            cadastros.ler_clientes(CAB_CLI + linhas)
