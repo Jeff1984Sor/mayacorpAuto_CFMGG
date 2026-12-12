@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.db import SessionLocal
 from app.core.models import Cargo, Tenant, Usuario
@@ -193,7 +193,7 @@ def test_cliente_com_problema_nao_importa():
             cadastros.ler_clientes(CAB_CLI + linhas)
 
 
-def test_importa_areas_e_tira_as_que_nao_estao_na_lista(cliente):  # noqa: F811
+def test_importa_areas_e_desativa_as_que_nao_estao_na_lista(cliente):  # noqa: F811
     arq = "cdArea\tdsNome\n9527\tRefa Consultivo\n9524\tImobiliario\n9528\tRefa Societário\n9529\tRefa Societário\n"
     with SessionLocal() as db:
         t = Tenant(nome="Escritório das áreas", slug="refa-areas")
@@ -204,14 +204,17 @@ def test_importa_areas_e_tira_as_que_nao_estao_na_lista(cliente):  # noqa: F811
         assert (r.novas, r.ligadas) == (2, 2)
 
         def nomes():
-            return sorted(db.scalars(select(AreaAtuacao.nome).where(AreaAtuacao.tenant_id == t.id)))
+            return sorted(db.scalars(select(AreaAtuacao.nome).where(AreaAtuacao.tenant_id == t.id, AreaAtuacao.ativo)))
 
         assert nomes() == ["Imobiliário", "Refa Consultivo", "Refa Societário"]
         refs = dict(db.execute(select(MigReferencia.chave, MigReferencia.registro_id).where(MigReferencia.tenant_id == t.id)).all())
+        total = select(func.count()).select_from(AreaAtuacao).where(AreaAtuacao.tenant_id == t.id)
+        assert db.scalar(total) == len(listas.AREAS) + 2  # as outras continuam lá, desativadas
         assert refs["9528"] == refs["9529"] and len(refs) == 4
-        # um item padrão novo numa versão futura não traz de volta as áreas que saíram
+        # área que o escritório excluir não volta quando uma versão futura trouxer um item padrão novo
+        db.delete(db.scalar(select(AreaAtuacao).where(AreaAtuacao.tenant_id == t.id, AreaAtuacao.nome == "Cível")))
         db.delete(db.scalars(select(ListaItem).where(ListaItem.tenant_id == t.id)).first())
         db.flush()
-        assert listas.garantir_seeds(db, t.id) == 1 and len(nomes()) == 3
+        assert listas.garantir_seeds(db, t.id) == 1 and db.scalar(total) == len(listas.AREAS) + 1
         assert cadastros.importar_areas(db, t.id, linhas, so_estas=True).iguais == 4
         db.rollback()

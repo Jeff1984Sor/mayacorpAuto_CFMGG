@@ -25,9 +25,8 @@ from app.core import perfis, tenancy
 from app.core.documentos import cpf_valido, documento_valido, so_digitos
 from app.core.models import Cargo, Usuario
 from app.core.schemas import LOGIN_RE
-from app.modules.crm.models import CrmOportunidade
 from app.modules.faturamento import listas
-from app.modules.faturamento.models import AreaAtuacao, CampoAdicional, Caso, TabelaPreco, TabelaPrecoItem
+from app.modules.faturamento.models import AreaAtuacao, TabelaPreco, TabelaPrecoItem
 from app.modules.migracao.leitura import chave_nome, data, decimal
 from app.modules.migracao.models import MigReferencia
 from app.modules.rh import service as rh
@@ -570,7 +569,7 @@ def ler_areas(conteudo: str) -> list[tuple[str, str]]:
 
 
 def importar_areas(db: Session, tenant_id: int, linhas: list[tuple[str, str]], so_estas: bool = False) -> Resultado:
-    """Não dá commit. `so_estas`: as áreas que não estão na lista saem (a que já foi usada é só desativada)."""
+    """Não dá commit. `so_estas`: as áreas que não estão na lista são desativadas (nada é excluído)."""
     r = Resultado()
     listas.garantir_seeds(db, tenant_id)
     areas = list(db.scalars(select(AreaAtuacao).where(AreaAtuacao.tenant_id == tenant_id).order_by(AreaAtuacao.id)))
@@ -603,12 +602,8 @@ def importar_areas(db: Session, tenant_id: int, linhas: list[tuple[str, str]], s
         for a in areas:
             if a.id in ficam:
                 continue
-            if any(db.scalar(select(func.count()).select_from(m).where(m.area_id == a.id)) for m in (Caso, CampoAdicional, CrmOportunidade)):
-                a.ativo = False
-                r.linhas.append(f"fora da lista: {a.nome}, em uso, desativada")
-            else:
-                db.delete(a)
-                r.linhas.append(f"fora da lista: {a.nome}, excluída")
+            a.ativo = False
+            r.linhas.append(f"fora da lista: {a.nome}, desativada")
     db.flush()
     return r
 
@@ -627,7 +622,7 @@ def main(argv: list[str] | None = None) -> list[tuple[str, Resultado]]:
     ap.add_argument("--profissionais", help="funcionários da origem, com cabeçalho (cdFuncionario, dsNome, dsCPF...)")
     ap.add_argument("--clientes", help="clientes da origem, uma linha por contato, com cabeçalho (cdCliente, Nome, CPF, CNPJ...)")
     ap.add_argument("--areas", help="código e nome das áreas de atuação, com cabeçalho")
-    ap.add_argument("--so-estas-areas", action="store_true", help="tira as áreas que não estão no arquivo (a que está em uso é desativada)")
+    ap.add_argument("--so-estas-areas", action="store_true", help="desativa as áreas que não estão no arquivo")
     a = ap.parse_args(argv)
     if not (a.categorias or a.tabelas or a.profissionais or a.clientes or a.areas):
         ap.error("informe --categorias, --tabelas, --profissionais, --clientes e/ou --areas")

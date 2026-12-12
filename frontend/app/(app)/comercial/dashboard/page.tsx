@@ -65,7 +65,7 @@ export default function DashboardComercialPage() {
         </NativeSelect>
         <NativeSelect className="h-8 w-40" aria-label="Área" value={area} onChange={(e) => setArea(e.target.value)}>
           <option value="">Todas as áreas</option>
-          {(areas.data ?? []).map((a) => (
+          {(areas.data ?? []).filter((a) => a.ativo || String(a.id) === area).map((a) => (
             <option key={a.id} value={a.id}>
               {a.nome}
             </option>

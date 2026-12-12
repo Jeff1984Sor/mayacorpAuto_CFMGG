@@ -124,7 +124,7 @@ export default function CasosPage() {
             {(areas.data?.length ?? 0) > 0 && (
               <NativeSelect aria-label="Área de atuação" value={areaId} onChange={(e) => setAreaId(e.target.value)} className="h-9 sm:w-44">
                 <option value="">Todas as áreas</option>
-                {areas.data?.map((a) => (
+                {areas.data?.filter((a) => a.ativo || a.qtd_casos > 0).map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.nome}
                   </option>
