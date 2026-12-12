@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from app.core.deps import Admin, Ctx
 from app.core.models import Usuario
+from app.modules.faturamento import casos as regras_caso
 from app.modules.faturamento import despesa_conta, reembolsos
 from app.modules.faturamento import routes as fat_routes
 from app.modules.faturamento.models import Caso, Contrato, Despesa, TipoDespesa
@@ -227,6 +228,7 @@ def pedir(dados: PedidoIn, ctx: Ctx):
     caso = ctx.db.get(Caso, dados.caso_id)
     if not caso or caso.tenant_id != ctx.tenant_id:
         raise HTTPException(404, "Caso não encontrado.")
+    regras_caso.exigir_nao_excluido(caso)
     try:
         dados.fin_categoria_id, dados.fin_subcategoria_id = reembolsos.validar_categoria(
             ctx.db, ctx.tenant_id, dados.fin_categoria_id, dados.fin_subcategoria_id)

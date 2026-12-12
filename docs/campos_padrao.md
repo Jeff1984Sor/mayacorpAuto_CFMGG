@@ -22,7 +22,7 @@ Gerado do código por `uv run python -m app.modules.faturamento.doc_campos` (nã
 | `campos` | campos |  | Campos adicionais do escritório (Configurações › Faturamento) |
 | `responsavel_id` | escolha |  | Profissional do escritório |
 | `tabela_preco_id` | escolha |  | Tabela de preço |
-| `status` | opção |  | Ativo, Suspenso, Arquivado, Encerrado |
+| `status` | opção |  | Ativo, Suspenso, Arquivado, Encerrado, Excluído |
 | `data_abertura` | data |  |  |
 | `data_encerramento` | data | quando encerrado |  |
 | `tipo_caso` | opção | sim (deduzido em chamadas antigas) | Contencioso, Consultivo, Administrativo |
@@ -36,6 +36,7 @@ Gerado do código por `uv run python -m app.modules.faturamento.doc_campos` (nã
 | `tipo_vinculo` | opção |  | Recurso, Incidente, Apenso, Desdobramento, Conexo, Judicialização |
 | `sigiloso` | sim/não |  |  |
 | `observacoes` | texto |  |  |
+| `revisor_id` | escolha |  |  |
 
 O cliente do caso vem do contrato e entra sozinho entre as partes. A cobrança (forma, valor, êxito) é a regra de cobrança do caso ou do contrato, não um campo do caso.
 

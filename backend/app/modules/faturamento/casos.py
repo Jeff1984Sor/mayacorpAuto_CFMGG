@@ -93,6 +93,11 @@ def exigir_ver(ctx, c: Caso) -> None:
         raise HTTPException(403, "Caso sigiloso: só a equipe do caso pode abrir.")
 
 
+def exigir_nao_excluido(c: Caso) -> None:
+    if c.status == StatusCaso.excluido:
+        raise HTTPException(409, "Este caso está excluído. Mude a situação dele para lançar algo nele.")
+
+
 def _resolver_tipo(ctx, c: Caso, dados, novo: bool) -> tuple[str, str | None]:
     """(tipo de caso, justiça que o pedido informou pelo tipo antigo)."""
     dica = JUSTICA_DO_TIPO.get(dados.tipo) if dados.tipo else None
@@ -245,6 +250,8 @@ def extensao(db: Session, c: Caso, criar: bool = True):
 
 def monitora(db: Session, c: Caso) -> bool:
     """Busca capa e andamentos no tribunal? (contencioso com a opção ligada; caso antigo sem extensão: sim)"""
+    if c.status == StatusCaso.excluido:
+        return False
     ext = db.get(CasoContencioso, c.id) if c.id else None
     return ext.monitorar_andamentos if ext else True
 
@@ -371,7 +378,7 @@ def cnj_duplicado(db: Session, tenant_id: int, numero: str | None, exceto_caso_i
     """Outro caso do escritório com o mesmo número CNJ (aviso; nunca bloqueia)."""
     if not cnj.valido(numero):
         return None
-    sel = select(Caso).where(Caso.tenant_id == tenant_id,
+    sel = select(Caso).where(Caso.tenant_id == tenant_id, Caso.visivel(),
                              Caso.numero_processo.in_([cnj.formatar(numero), cnj.so_digitos(numero)]))
     if exceto_caso_id:
         sel = sel.where(Caso.id != exceto_caso_id)
@@ -426,6 +433,21 @@ def _bloco(ctx, c: Caso, ext, tipo: str, lote: dict | None = None) -> dict:
     return schemas.AdministrativoDados(**dados)
 
 
+def numeros(db: Session, ids: list[int]) -> dict[str, dict[int, object]]:
+    """Contagens e pendências de cada caso (uma consulta por número, e não uma por caso)."""
+    from app.modules.faturamento.models import Andamento, Despesa, RegraCobranca, StatusTarefa, Tarefa
+
+    def por_caso(modelo, valor, *cond) -> dict[int, object]:
+        return dict(db.execute(select(modelo.caso_id, valor).where(modelo.caso_id.in_(ids), *cond).group_by(modelo.caso_id)).all())
+
+    return {
+        "min_pendentes": por_caso(Timesheet, func.sum(Timesheet.minutos), Timesheet.faturavel, Timesheet.fatura_item_id.is_(None)),
+        "desp_pendentes": por_caso(Despesa, func.sum(Despesa.valor), Despesa.reembolsavel, Despesa.fatura_item_id.is_(None)),
+        "anexos": por_caso(AnexoCaso, func.count()), "andamentos": por_caso(Andamento, func.count()),
+        "tarefas": por_caso(Tarefa, func.count(), Tarefa.status.in_([StatusTarefa.a_fazer, StatusTarefa.em_andamento])),
+        "regras": por_caso(RegraCobranca, func.count(), RegraCobranca.ativo)}
+
+
 def preparar_lista(ctx, casos: list[Caso]) -> dict:
     """Tudo o que a lista de casos precisa da parte nova, em poucas consultas (em vez de várias por caso)."""
     from app.modules.faturamento import envolvimento
@@ -433,7 +455,7 @@ def preparar_lista(ctx, casos: list[Caso]) -> dict:
 
     db, t = ctx.db, ctx.tenant_id
     ids = [c.id for c in casos]
-    lote = {"ext": {}, "minutos": {}, "pendentes": {}, "partes": {}, "usuarios": {}, "nomes": {}}
+    lote = {"ext": {}, "minutos": {}, "pendentes": {}, "partes": {}, "usuarios": {}, "nomes": {}, "numeros": numeros(db, ids)}
     if not ids:
         return lote
     for tipo, modelo in EXTENSAO.items():

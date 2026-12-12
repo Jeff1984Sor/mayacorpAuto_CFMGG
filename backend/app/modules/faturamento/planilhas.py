@@ -249,7 +249,7 @@ def _instr_casos(campos: list[CampoAdicional]) -> list[str]:
 def exportar_casos(ctx: Ctx):
     campos = _campos_caso(ctx)
     linhas = []
-    for c in ctx.db.scalars(select(Caso).where(Caso.tenant_id == ctx.tenant_id).order_by(Caso.numero)):
+    for c in ctx.db.scalars(select(Caso).where(Caso.tenant_id == ctx.tenant_id, Caso.visivel()).order_by(Caso.numero)):
         resp = ctx.db.get(Usuario, c.responsavel_id) if c.responsavel_id else None
         tab = ctx.db.get(TabelaPreco, c.tabela_preco_id) if c.tabela_preco_id else None
         extra = []
@@ -300,6 +300,9 @@ async def importar_casos(ctx: Operador, arquivo: UploadFile = File(...)):
             continue
         n = _num(_col(cab, row, "nº", "numero", "número"))
         c = ctx.db.scalar(select(Caso).where(Caso.tenant_id == ctx.tenant_id, Caso.numero == n)) if n else None
+        if c and c.status == StatusCaso.excluido:
+            erros.append(f"Linha {i}: o caso nº {n} está excluído; nada foi alterado nele.")
+            continue
         if c:
             atualizados += 1
         else:

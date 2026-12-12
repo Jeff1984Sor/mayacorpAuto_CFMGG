@@ -6,7 +6,7 @@ import type { Decimal } from "./types";
 export type TipoRegra = "fixo" | "recorrente" | "hora";
 export type Frequencia = "diaria" | "semanal" | "mensal" | "anual";
 export type Termino = "sem" | "ocorrencias" | "data";
-export type StatusCaso = "aberto" | "suspenso" | "arquivado" | "encerrado";
+export type StatusCaso = "aberto" | "suspenso" | "arquivado" | "encerrado" | "excluido"; // excluido: só na aba Casos excluídos do cliente
 export type TipoDespesa = "custas" | "copias" | "deslocamento" | "correio" | "diligencia" | "honorario_perito" | "outros";
 export type Aba = "honorarios" | "despesas";
 export type StatusRevisao = "em_revisao" | "faturada" | "descartada";

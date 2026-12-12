@@ -34,7 +34,8 @@ class TipoVinculo(enum.StrEnum):
 
 ROTULOS: dict[str, dict[str, str]] = {
     "tipo_caso": {"contencioso": "Contencioso", "consultivo": "Consultivo", "administrativo": "Administrativo"},
-    "status": {"aberto": "Ativo", "suspenso": "Suspenso", "arquivado": "Arquivado", "encerrado": "Encerrado"},
+    "status": {"aberto": "Ativo", "suspenso": "Suspenso", "arquivado": "Arquivado", "encerrado": "Encerrado",
+               "excluido": "Excluído"},
     "tipo_vinculo": {"recurso": "Recurso", "incidente": "Incidente", "apenso": "Apenso", "desdobramento": "Desdobramento",
                      "conexo": "Conexo", "judicializacao": "Judicialização"},
     "prognostico": {"provavel": "Provável", "possivel": "Possível", "remoto": "Remoto"},

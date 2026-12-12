@@ -15,6 +15,7 @@ from app.core import tenancy
 from app.core.deps import Ctx, Operador
 from app.core.models import Usuario
 from app.core.schemas import Mensagem
+from app.modules.faturamento import casos as regras_caso
 from app.modules.faturamento.models import (
     AnexoCaso,
     Caso,
@@ -60,6 +61,7 @@ def _validar(ctx, dados: TarefaIn) -> None:
         c = ctx.db.get(Caso, dados.caso_id)
         if not c or c.tenant_id != ctx.tenant_id:
             raise HTTPException(404, "Caso não encontrado.")
+        regras_caso.exigir_nao_excluido(c)
     if dados.responsavel_id:
         u = ctx.db.get(Usuario, dados.responsavel_id)
         if not u or u.tenant_id != ctx.tenant_id:
@@ -105,6 +107,8 @@ def tarefas(ctx: Ctx, q: str | None = None, status: list[StatusTarefa] | None = 
         sel = sel.where(Tarefa.responsavel_id == responsavel_id)
     if caso_id:
         sel = sel.where(Tarefa.caso_id == caso_id)
+    else:
+        sel = sel.where(or_(Tarefa.caso_id.is_(None), Caso.visivel()))
     if sem_caso:
         sel = sel.where(Tarefa.caso_id.is_(None))
     if tomador_id:
@@ -134,6 +138,8 @@ def tarefas(ctx: Ctx, q: str | None = None, status: list[StatusTarefa] | None = 
         base = base.where(or_(Tarefa.responsavel_id == ctx.usuario.id, Tarefa.criado_por_id == ctx.usuario.id))
     if caso_id:
         base = base.where(Tarefa.caso_id == caso_id)
+    else:
+        base = base.outerjoin(Caso, Tarefa.caso_id == Caso.id).where(or_(Tarefa.caso_id.is_(None), Caso.visivel()))
     todas = list(ctx.db.scalars(base))
     abertas = [t for t in todas if t.status in ABERTAS]
     resumo = {

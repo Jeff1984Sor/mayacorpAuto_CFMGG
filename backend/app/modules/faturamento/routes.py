@@ -42,7 +42,6 @@ from app.modules.faturamento.models import (
     RegraCobranca,
     RegraFaixa,
     StatusCaso,
-    StatusTarefa,
     TabelaPreco,
     TabelaPrecoItem,
     Tarefa,
@@ -188,7 +187,7 @@ def _contrato_out(ctx, c: Contrato) -> ContratoOut:
     revisor = ctx.db.get(Usuario, c.revisor_id) if c.revisor_id else None
     return ContratoOut(**campos, tomador_nome=c.tomador.nome if c.tomador else "", tabela_preco_nome=tabela.nome if tabela else None,
                        revisores=[RevisorOut(id=x.usuario_id, nome=x.usuario.nome) for x in c.outros_revisores if x.usuario_id != c.revisor_id],
-                       revisor_nome=revisor.nome if revisor else None, pagadores=_pagadores_out(c), qtd_casos=len(c.casos), qtd_regras=len([r for r in c.regras if r.ativo]))
+                       revisor_nome=revisor.nome if revisor else None, pagadores=_pagadores_out(c), qtd_casos=sum(1 for k in c.casos if k.status != StatusCaso.excluido), qtd_regras=len([r for r in c.regras if r.ativo]))
 
 
 @router.get("/contratos", response_model=list[ContratoOut])
@@ -383,10 +382,8 @@ def garantir_contrato_do_cliente(tid: int, ctx: Operador):
 # ================================================================ casos
 def _caso_out(ctx, c: Caso, ficha: bool = True, lote: dict | None = None) -> CasoOut:
     resp = ctx.db.get(Usuario, c.responsavel_id) if c.responsavel_id else None
-    min_pend = ctx.db.scalar(select(func.coalesce(func.sum(Timesheet.minutos), 0)).where(
-        Timesheet.caso_id == c.id, Timesheet.faturavel, Timesheet.fatura_item_id.is_(None))) or 0
-    desp = ctx.db.scalar(select(func.coalesce(func.sum(Despesa.valor), 0)).where(
-        Despesa.caso_id == c.id, Despesa.reembolsavel, Despesa.fatura_item_id.is_(None))) or 0
+    n = regras_caso.numeros(ctx.db, [c.id]) if lote is None else lote["numeros"]
+    min_pend, desp = n["min_pendentes"].get(c.id) or 0, n["desp_pendentes"].get(c.id) or 0
     return CasoOut(
         id=c.id, numero=c.numero, contrato_id=c.contrato_id, contrato_nome=c.contrato.nome, contrato_numero=c.contrato.numero,
         tomador_id=c.contrato.tomador_id, tomador_nome=c.contrato.tomador.nome if c.contrato.tomador else "",
@@ -395,13 +392,12 @@ def _caso_out(ctx, c: Caso, ficha: bool = True, lote: dict | None = None) -> Cas
         tipo=c.tipo, tipo_nome=ROTULO_TIPO_CASO.get(c.tipo) if c.tipo else None,
         area_id=c.area_id, area_nome=c.area.nome if c.area else None, area_cor=c.area.cor if c.area else None, polo=c.polo,
         instancia=c.instancia, instancia_nome=INSTANCIAS.get(c.instancia or ""), tribunal=c.tribunal, vara=c.vara, comarca=c.comarca, valor_causa=c.valor_causa, data_distribuicao=c.data_distribuicao,
-        campos=c.campos or {}, qtd_anexos=len(c.anexos), qtd_andamentos=len(c.andamentos),
-        qtd_tarefas_abertas=ctx.db.scalar(select(func.count()).select_from(Tarefa).where(
-            Tarefa.caso_id == c.id, Tarefa.status.in_([StatusTarefa.a_fazer, StatusTarefa.em_andamento]))) or 0,
+        campos=c.campos or {}, qtd_anexos=n["anexos"].get(c.id, 0), qtd_andamentos=n["andamentos"].get(c.id, 0),
+        qtd_tarefas_abertas=n["tarefas"].get(c.id, 0),
         tabela_preco_id=c.tabela_preco_id,
         tabela_preco_efetiva=(t.nome if (t := ctx.db.get(TabelaPreco, c.tabela_preco_id or c.contrato.tabela_preco_id or 0)) else None),
         data_abertura=c.data_abertura, data_encerramento=c.data_encerramento,
-        tem_regra_propria=any(r.ativo for r in c.regras),
+        tem_regra_propria=bool(n["regras"].get(c.id)),
         horas_pendentes=(Decimal(min_pend) / 60).quantize(Decimal("0.01")), despesas_pendentes=Decimal(desp),
         **regras_caso.saida(ctx, c, ficha=ficha, lote=lote))
 
@@ -455,11 +451,23 @@ def _validar_campos(ctx, valores: dict, area_id: int | None, tomador_id: int | N
     return saida
 
 
+def _caso_em_uso(ctx, cid: int) -> Caso:
+    """O caso que vai receber um lançamento (horas, despesa, regra, andamento): o excluído não recebe."""
+    c = _get(ctx, Caso, cid, "Caso")
+    regras_caso.exigir_nao_excluido(c)
+    return c
+
+
 @router.get("/casos", response_model=list[CasoOut])
 def casos(ctx: Ctx, contrato_id: int | None = None, tomador_id: int | None = None, q: str | None = None,
-          status: str | None = Query(None, pattern="^(aberto|suspenso|arquivado|encerrado)$"), tipo: TipoCaso | None = None,
+          status: str | None = Query(None, pattern="^(aberto|suspenso|arquivado|encerrado|excluido)$"), tipo: TipoCaso | None = None,
           area_id: int | None = None, tipo_caso: str | None = Query(None, pattern="^(contencioso|consultivo|administrativo)$")):
+    """Os excluídos só saem quando pedidos, e sempre de um cliente (aba Casos excluídos)."""
+    if status == StatusCaso.excluido and not tomador_id:
+        raise HTTPException(400, "Os casos excluídos aparecem dentro do cliente: informe o cliente.")
     sel = select(Caso).join(Contrato, Caso.contrato_id == Contrato.id).where(Caso.tenant_id == ctx.tenant_id)
+    if status != StatusCaso.excluido:
+        sel = sel.where(Caso.visivel())
     if tipo_caso:
         sel = sel.where(Caso.tipo_caso == tipo_caso)
     if contrato_id:
@@ -477,8 +485,9 @@ def casos(ctx: Ctx, contrato_id: int | None = None, tomador_id: int | None = Non
         if q.strip().isdigit():
             conds.append(Caso.numero == int(q))
         sel = sel.where(or_(*conds))
-    achados = [c for c in ctx.db.scalars(sel.options(selectinload(Caso.equipe), selectinload(Caso.itens_lista))
-                                         .order_by(Caso.numero.desc()).limit(500)) if regras_caso.pode_ver(ctx, c)]
+    achados = [c for c in ctx.db.scalars(sel.options(selectinload(Caso.equipe), selectinload(Caso.itens_lista), selectinload(Caso.area),
+                                                     selectinload(Caso.contrato).selectinload(Contrato.tomador))
+                                         .order_by(Caso.numero.desc()).limit(5000)) if regras_caso.pode_ver(ctx, c)]
     lote = regras_caso.preparar_lista(ctx, achados)
     return [_caso_out(ctx, c, ficha=False, lote=lote) for c in achados]
 
@@ -584,7 +593,7 @@ def andamentos(cid: int, ctx: Ctx):
 
 @router.post("/casos/{cid}/andamentos", response_model=AndamentoOut, status_code=201)
 def criar_andamento(cid: int, dados: AndamentoIn, ctx: Operador):
-    c = _get(ctx, Caso, cid, "Caso")
+    c = _caso_em_uso(ctx, cid)
     if dados.responsavel_id:
         _get(ctx, Usuario, dados.responsavel_id, "Responsável")
     a = Andamento(caso_id=c.id, criado_por_id=ctx.usuario.id, **dados.model_dump())
@@ -1181,7 +1190,7 @@ def criar_regra_contrato(cid: int, dados: RegraIn, ctx: Operador):
 
 @router.post("/casos/{cid}/regras", response_model=RegraOut, status_code=201)
 def criar_regra_caso(cid: int, dados: RegraIn, ctx: Operador):
-    c = _get(ctx, Caso, cid, "Caso")
+    c = _caso_em_uso(ctx, cid)
     return _criar_regra(ctx, c.contrato_id, c.id, dados)
 
 
@@ -1259,7 +1268,7 @@ def timesheet(cid: int, ctx: Ctx):
 
 @router.post("/casos/{cid}/timesheet", response_model=TimesheetOut, status_code=201)
 def lancar_horas(cid: int, dados: TimesheetIn, ctx: Operador):
-    _get(ctx, Caso, cid, "Caso")
+    _caso_em_uso(ctx, cid)
     pid = profissional_de(ctx, dados.profissional_id)
     ts_periodos.exigir_aberto(ctx.db, ctx.tenant_id, pid, dados.data)  # período de lançamento (Configurações › Faturamento)
     t = Timesheet(tenant_id=ctx.tenant_id, caso_id=cid, profissional_id=pid, data=dados.data, minutos=dados.minutos,
@@ -1364,7 +1373,7 @@ def despesas(cid: int, ctx: Ctx):
 
 @router.post("/casos/{cid}/despesas", response_model=DespesaOut, status_code=201)
 def lancar_despesa(cid: int, dados: DespesaIn, ctx: Operador):
-    _get(ctx, Caso, cid, "Caso")
+    _caso_em_uso(ctx, cid)
     if dados.conta_pagar and dados.reembolso:
         raise HTTPException(400, "Pedido de reembolso não é encaminhado direto: a conta a pagar nasce quando o pedido é aprovado.")
     if dados.conta_pagar:

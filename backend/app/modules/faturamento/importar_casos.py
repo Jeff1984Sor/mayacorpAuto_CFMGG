@@ -479,7 +479,7 @@ def _inativa(v) -> bool:
 def _casos_por_partes(ctx, tid: int, dec: dict[str, int]) -> dict[str, Caso]:
     """Casos do cliente indexados por ativo|passivo|nº (dos campos; sem campos, do próprio título)."""
     casos = ctx.db.scalars(select(Caso).join(Contrato, Caso.contrato_id == Contrato.id).where(
-        Caso.tenant_id == ctx.tenant_id, Contrato.tomador_id == tid).order_by(Caso.numero))
+        Caso.tenant_id == ctx.tenant_id, Contrato.tomador_id == tid, Caso.visivel()).order_by(Caso.numero))
     out: dict[str, Caso] = {}
     for c in casos:
         v = c.campos or {}
@@ -493,7 +493,7 @@ def _casos_por_partes(ctx, tid: int, dec: dict[str, int]) -> dict[str, Caso]:
 
 def _casos_por_titulo(ctx, tid: int) -> dict[str, Caso]:
     casos = ctx.db.scalars(select(Caso).join(Contrato, Caso.contrato_id == Contrato.id).where(
-        Caso.tenant_id == ctx.tenant_id, Contrato.tomador_id == tid).order_by(Caso.numero))
+        Caso.tenant_id == ctx.tenant_id, Contrato.tomador_id == tid, Caso.visivel()).order_by(Caso.numero))
     out: dict[str, Caso] = {}
     for c in casos:
         out.setdefault(_chave(c.titulo), c)
@@ -516,7 +516,7 @@ def _resolver_contrato(contratos: list[Contrato], txt: str, de_para: dict) -> tu
 
 def _casos_por_chave(ctx, tid: int, campo_id: int) -> dict[str, Caso]:
     casos = ctx.db.scalars(select(Caso).join(Contrato, Caso.contrato_id == Contrato.id).where(
-        Caso.tenant_id == ctx.tenant_id, Contrato.tomador_id == tid))
+        Caso.tenant_id == ctx.tenant_id, Contrato.tomador_id == tid, Caso.visivel()))
     out: dict[str, Caso] = {}
     for c in casos:
         v = (c.campos or {}).get(str(campo_id))

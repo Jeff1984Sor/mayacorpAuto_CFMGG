@@ -90,7 +90,7 @@ def _num(x) -> float | None:
 
 
 SIM_NAO = {True: "Sim", False: "Não"}
-STATUS_CASO = {"aberto": "Aberto", "suspenso": "Suspenso", "arquivado": "Arquivado", "encerrado": "Encerrado"}
+STATUS_CASO = {"aberto": "Aberto", "suspenso": "Suspenso", "arquivado": "Arquivado", "encerrado": "Encerrado", "excluido": "Excluído"}
 TIPO_CASO = {k.value: v for k, v in ROTULO_TIPO_CASO.items()}
 POLO = {"ativo": "Ativo (autor)", "passivo": "Passivo (réu)", "terceiro": "Terceiro interessado", "consultivo": "Consultivo"}
 INSTANCIA = {"primeira": "1ª instância", "juizado": "Juizado", "segunda": "2ª instância", "turma_recursal": "Turma recursal",
@@ -289,7 +289,7 @@ def _carregar_casos(ctx, de, ate) -> list[dict]:
                   Tomador.cidade.label("cli_cidade"), Tomador.uf.label("cli_uf"))
            .join(Contrato, Caso.contrato_id == Contrato.id).join(Tomador, Contrato.tomador_id == Tomador.id)
            .outerjoin(AreaAtuacao, Caso.area_id == AreaAtuacao.id).outerjoin(r_, Caso.responsavel_id == r_.id)
-           .where(Caso.tenant_id == ctx.tenant_id))
+           .where(Caso.tenant_id == ctx.tenant_id, Caso.visivel()))
     sel = _periodo(sel, Caso.data_abertura, de, ate)
     t = ctx.tenant_id
     minutos = dict(ctx.db.execute(select(Timesheet.caso_id, func.sum(Timesheet.minutos)).where(Timesheet.tenant_id == t)
@@ -398,7 +398,7 @@ def _carregar_andamentos(ctx, de, ate) -> list[dict]:
            .join(Caso, Andamento.caso_id == Caso.id).join(Contrato, Caso.contrato_id == Contrato.id)
            .join(Tomador, Contrato.tomador_id == Tomador.id).outerjoin(r_, Andamento.responsavel_id == r_.id)
            .outerjoin(AreaAtuacao, Caso.area_id == AreaAtuacao.id)
-           .where(Caso.tenant_id == ctx.tenant_id))
+           .where(Caso.tenant_id == ctx.tenant_id, Caso.visivel()))
     out = []
     for r in _linhas(ctx, _periodo(sel, Andamento.data, de, ate)):
         r["tipo"] = TIPO_ANDAMENTO.get(_v(r["tipo"]), _v(r["tipo"]))
@@ -443,7 +443,7 @@ def _carregar_tarefas(ctx, de, ate) -> list[dict]:
            .outerjoin(Caso, Tarefa.caso_id == Caso.id).outerjoin(Contrato, Caso.contrato_id == Contrato.id)
            .outerjoin(Tomador, Contrato.tomador_id == Tomador.id).outerjoin(r_, Tarefa.responsavel_id == r_.id)
            .outerjoin(AreaAtuacao, Caso.area_id == AreaAtuacao.id).outerjoin(cr, Tarefa.criado_por_id == cr.id)
-           .where(Tarefa.tenant_id == ctx.tenant_id))
+           .where(Tarefa.tenant_id == ctx.tenant_id, or_(Tarefa.caso_id.is_(None), Caso.visivel())))
     if not ctx.pode("tarefas.ver_todas"):
         sel = sel.where(or_(Tarefa.responsavel_id == ctx.usuario.id, Tarefa.criado_por_id == ctx.usuario.id))
     hoje = date.today()
@@ -498,7 +498,7 @@ def _carregar_regras(ctx, de, ate) -> list[dict]:
            .join(Contrato, RegraCobranca.contrato_id == Contrato.id).join(Tomador, Contrato.tomador_id == Tomador.id)
            .outerjoin(Caso, RegraCobranca.caso_id == Caso.id)
            .outerjoin(TabelaPreco, RegraCobranca.tabela_preco_id == TabelaPreco.id)
-           .where(RegraCobranca.tenant_id == ctx.tenant_id))
+           .where(RegraCobranca.tenant_id == ctx.tenant_id, or_(RegraCobranca.caso_id.is_(None), Caso.visivel())))
     out = []
     for row in ctx.db.execute(sel):
         g: RegraCobranca = row[0]

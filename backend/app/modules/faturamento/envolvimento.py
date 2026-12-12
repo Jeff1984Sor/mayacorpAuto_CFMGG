@@ -414,7 +414,7 @@ def casos_da_pessoa(ctx, p: Pessoa) -> list[dict]:
         select(Envolvimento, Caso, EnvCategoria, EnvQualificacao).join(Caso, Caso.id == Envolvimento.caso_id)
         .join(EnvCategoria, EnvCategoria.id == Envolvimento.categoria_id)
         .outerjoin(EnvQualificacao, EnvQualificacao.id == Envolvimento.qualificacao_id)
-        .where(Envolvimento.tenant_id == ctx.tenant_id, Envolvimento.pessoa_id == p.id)
+        .where(Envolvimento.tenant_id == ctx.tenant_id, Envolvimento.pessoa_id == p.id, Caso.visivel())
         .order_by(Caso.numero.desc(), Envolvimento.id)).all()
     for e, c, cat, qual in linhas:
         if not regras_caso.pode_ver(ctx, c):
@@ -424,14 +424,14 @@ def casos_da_pessoa(ctx, p: Pessoa) -> list[dict]:
                            principal=e.principal, ativo=e.ativo, pendente_reclassificacao=e.pendente_reclassificacao))
     # cliente em caso ainda sem as partes cadastradas
     for c in db.scalars(select(Caso).join(Contrato, Contrato.id == Caso.contrato_id).join(Tomador, Tomador.id == Contrato.tomador_id)
-                        .where(Caso.tenant_id == ctx.tenant_id, Tomador.pessoa_id == p.id).order_by(Caso.numero.desc())):
+                        .where(Caso.tenant_id == ctx.tenant_id, Tomador.pessoa_id == p.id, Caso.visivel()).order_by(Caso.numero.desc())):
         if c.id not in vistos and regras_caso.pode_ver(ctx, c):
             vistos.add(c.id)
             saida.append(linha(c, categoria="Cliente", eh_cliente=True, origem="cliente"))
     # parte de processo importado do tribunal, ligado a um caso
     for parte, c in db.execute(select(Parte, Caso).join(Processo, Processo.id == Parte.processo_id)
                                .join(Caso, Caso.id == Processo.caso_id)
-                               .where(Caso.tenant_id == ctx.tenant_id, Parte.pessoa_id == p.id)).all():
+                               .where(Caso.tenant_id == ctx.tenant_id, Parte.pessoa_id == p.id, Caso.visivel())).all():
         if c.id not in vistos and regras_caso.pode_ver(ctx, c):
             vistos.add(c.id)
             saida.append(linha(c, categoria=f"Polo {parte.polo}", qualificacao=parte.tipo_participacao, polo=parte.polo,

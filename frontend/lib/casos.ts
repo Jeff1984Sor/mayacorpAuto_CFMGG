@@ -20,6 +20,7 @@ export const ROTULO_STATUS_CASO: Record<string, string> = {
   suspenso: "Suspenso",
   arquivado: "Arquivado",
   encerrado: "Encerrado",
+  excluido: "Excluído",
 };
 
 export const TOM_STATUS_CASO: Record<string, "success" | "warning" | "neutral"> = {
@@ -27,6 +28,7 @@ export const TOM_STATUS_CASO: Record<string, "success" | "warning" | "neutral"> 
   suspenso: "warning",
   arquivado: "neutral",
   encerrado: "neutral",
+  excluido: "neutral",
 };
 
 export interface ItemNome {

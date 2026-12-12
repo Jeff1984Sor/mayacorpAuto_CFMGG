@@ -126,7 +126,7 @@ def buscar_alvos(ctx: Ctx, alcance: str = Query(pattern="^(cliente|contrato|caso
                          Contrato.tomador_id.in_(select(Tomador.id).where(Tomador.nome.ilike(f"%{termo}%")))))
         return [AlvoOut(id=c.id, rotulo=f"#{c.numero} — {c.nome}", detalhe=c.tomador.nome if c.tomador else None)
                 for c in db.scalars(select(Contrato).where(*f).order_by(Contrato.numero.desc()).limit(20))]
-    f = [Caso.tenant_id == t]
+    f = [Caso.tenant_id == t, Caso.visivel()]
     if termo:
         f.append(or_(Caso.titulo.ilike(f"%{termo}%"), Caso.numero == numero, Caso.numero_processo.ilike(f"%{termo}%")))
     return [AlvoOut(id=k.id, rotulo=f"#{k.numero} — {k.titulo}",

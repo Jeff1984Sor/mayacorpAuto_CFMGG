@@ -250,6 +250,7 @@ class StatusCaso(enum.StrEnum):
     suspenso = "suspenso"
     arquivado = "arquivado"
     encerrado = "encerrado"
+    excluido = "excluido"  # só aparece na aba Casos excluídos do cliente (Caso.visivel)
 
 
 class Caso(Base, Timestamped):
@@ -290,6 +291,11 @@ class Caso(Base, Timestamped):
     sigiloso: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # só a equipe vê
     observacoes: Mapped[str | None] = mapped_column(Text)
     revisor_id: Mapped[int | None] = mapped_column(ForeignKey("usuario.id"))  # revisor da fatura: vence o do contrato
+
+    @staticmethod
+    def visivel():
+        """Condição de toda lista, escolha e cobrança de casos: o excluído só aparece na aba dele, dentro do cliente."""
+        return Caso.status != StatusCaso.excluido
 
     contrato: Mapped[Contrato] = relationship(back_populates="casos")
     equipe: Mapped[list["CasoEquipe"]] = relationship(cascade="all, delete-orphan")

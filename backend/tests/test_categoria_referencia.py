@@ -357,3 +357,68 @@ def test_pagadores_do_contrato(cliente):  # noqa: F811
         r = cadastros.importar_pagadores(db, t.id, origem)
         assert (r.novas, r.iguais) == (0, 3)
         db.rollback()
+
+
+CAB_CASO = "cdProcesso\tdstitulo\tcdCliente\tcdContrato\t(Nenhum nome de coluna)\tdtCriacao\tcdArea\tcdResponsavel\tnrSituacao\n"
+
+
+def test_importa_casos_e_o_excluido_so_aparece_no_cliente(cliente):  # noqa: F811
+    from app.modules.faturamento import service as fat
+    from app.modules.faturamento.models import Caso, StatusCaso
+
+    h = _login(cliente)
+    cli_id = cliente.post("/api/nfse/tomadores", headers=h, json={"tipo": "PJ", "nome": "Refc Cliente"}).json()["id"]
+    k_id = cliente.post("/api/faturamento/contratos", headers=h, json={"tomador_id": cli_id, "nome": "Refc Contrato"}).json()["id"]
+    linha = "{}\t{}\t9501\t{}\tConsultivo\t2021-08-13 16:01:48.397\t9524\t9555\t{}\n"
+    arq = CAB_CASO + (linha.format(95001, "Refc Ativo", 9701, 1) + linha.format(95002, "Refc Encerrado 2", 9701, 2)
+                      + linha.format(95003, "Refc Encerrado 3", 9701, 3) + linha.format(95004, "Refc Excluído", 9701, 99)
+                      + linha.format(95005, "Refc Sem contrato", 9799, 1))
+    with SessionLocal() as db:
+        k = db.get(Contrato, k_id)
+        t = k.tenant_id
+        ana = Usuario(tenant_id=t, nome="Refc Ana", email="refc.ana@x.com.br", ativo=True)
+        area = AreaAtuacao(tenant_id=t, nome="Refc Área")
+        db.add_all([ana, area])
+        db.flush()
+        for e, c, rid in (("cliente", "9501", cli_id), ("contrato", "9701", k_id), ("usuario", "9555", ana.id), ("area", "9524", area.id)):
+            db.add(MigReferencia(tenant_id=t, entidade=e, chave=c, registro_id=rid))
+        db.flush()
+        linhas = cadastros.ler_casos(arq)
+        r = cadastros.importar_casos(db, t, linhas)
+        assert r.novas == 4 and any("95005" in x and "NÃO importado" in x for x in r.ressalvas)
+        assert cadastros.importar_casos(db, t, linhas).iguais == 4
+        casos = {c.numero: c for c in db.scalars(select(Caso).where(Caso.contrato_id == k_id))}
+        a = casos[95001]
+        assert (a.titulo, a.area_id, a.responsavel_id, a.data_abertura, a.tipo_caso, a.status) == (
+            "Refc Ativo", area.id, ana.id, date(2021, 8, 13), "consultivo", StatusCaso.aberto)
+        assert [casos[n].status.value for n in (95002, 95003, 95004)] == ["encerrado", "encerrado", "excluido"]
+        db.commit()
+        cid, aberto = casos[95004].id, a.id
+    with pytest.raises(cadastros.CadastroInvalido):
+        cadastros.ler_casos(CAB_CASO + linha.format(1, "X", 1, 7))
+
+    def numeros(**p):
+        return {c["numero"] for c in cliente.get("/api/faturamento/casos", headers=h, params=p).json()}
+
+    assert numeros(tomador_id=cli_id) == numeros(contrato_id=k_id) == {95001, 95002, 95003} and 95004 not in numeros()
+    assert numeros(tomador_id=cli_id, status="excluido") == {95004}
+    assert cliente.get("/api/faturamento/casos", headers=h, params={"status": "excluido"}).status_code == 400
+    assert cliente.get(f"/api/faturamento/contratos/{k_id}", headers=h).json()["qtd_casos"] == 3
+    # não recebe lançamento nem é cobrado
+    horas = {"data": "2026-01-10", "minutos": 60, "descricao": "Refc"}
+    assert cliente.post(f"/api/faturamento/casos/{cid}/timesheet", headers=h, json=horas).status_code == 409
+    assert cliente.post("/api/faturamento/tarefas", headers=h, json={"titulo": "Refc", "caso_id": cid}).status_code == 409
+    desp = {"data": "2026-01-10", "descricao": "Refc custas", "valor": "10.00", "tipo": "custas"}
+    assert cliente.post(f"/api/faturamento/casos/{aberto}/despesas", headers=h, json=desp).status_code == 201
+
+    def pendentes():
+        with SessionLocal() as db:
+            return len(fat.pendencias(db, t, aba="despesas", de=date(2026, 1, 1), ate=date(2026, 1, 31), contrato_ids=[k_id]))
+
+    assert pendentes() == 1
+    ficha = cliente.get(f"/api/faturamento/casos/{aberto}", headers=h).json()
+    corpo = {"titulo": ficha["titulo"], "tipo_caso": "consultivo", "status": "excluido"}
+    assert cliente.put(f"/api/faturamento/casos/{aberto}", headers=h, json=corpo).status_code == 200
+    assert pendentes() == 0 and numeros(tomador_id=cli_id, status="excluido") == {95001, 95004}
+    assert cliente.put(f"/api/faturamento/casos/{aberto}", headers=h, json={**corpo, "status": "aberto"}).status_code == 200
+    assert pendentes() == 1

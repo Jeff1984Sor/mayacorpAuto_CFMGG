@@ -26,6 +26,7 @@ import { Mono } from "@/components/mayacorp/brand";
 import { CadastroAbas, type CorpoCadastro, useCadastroCliente } from "@/components/clientes/cadastro-form";
 import { mascaraFone } from "@/components/clientes/listas";
 import { OportunidadesDoCliente } from "@/components/crm/oportunidades-do-cliente";
+import { CasosExcluidosDoCliente } from "@/components/faturamento/casos-excluidos";
 import { CasosDoCliente } from "@/components/faturamento/casos-do-cliente";
 import { CobrancaDoCliente, ContratosDoCliente } from "@/components/faturamento/contratos-cliente";
 import { useUsaContrato } from "@/lib/contrato";
@@ -154,6 +155,7 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
           <>
             {cliente && pode("contratos.ver") && <TabsTrigger value="contratos">{usaContrato ? "Contratos" : "Cobrança"}</TabsTrigger>}
             {cliente && pode("contratos.ver") && <TabsTrigger value="casos">Casos</TabsTrigger>}
+            {cliente && pode("casos.ver") && <TabsTrigger value="casos-excluidos">Casos excluídos</TabsTrigger>}
             {cliente && <TabsTrigger value="historico">Histórico</TabsTrigger>}
             {cliente && verOportunidades && <TabsTrigger value="oportunidades">Oportunidades</TabsTrigger>}
           </>
@@ -166,6 +168,9 @@ function ClienteForm({ cliente, open, onClose }: { cliente: TomadorOut | null; o
             </TabsContent>
             <TabsContent value="casos">
               <CasosDoCliente tomadorId={cliente.id} nomeCliente={cliente.nome} />
+            </TabsContent>
+            <TabsContent value="casos-excluidos">
+              <CasosExcluidosDoCliente tomadorId={cliente.id} />
             </TabsContent>
             <TabsContent value="historico">
               <Historico id={cliente.id} />

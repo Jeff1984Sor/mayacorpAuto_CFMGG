@@ -79,7 +79,7 @@ def _out(ctx, r: Revisao) -> RevisaoOut:
             o.caso_numero, o.caso_titulo = i.caso.numero, i.caso.titulo
         itens.append(o)
     casos = [{"id": c.id, "numero": c.numero, "titulo": c.titulo}
-             for c in ctx.db.scalars(select(Caso).where(Caso.contrato_id == r.contrato_id).order_by(Caso.numero))]
+             for c in ctx.db.scalars(select(Caso).where(Caso.contrato_id == r.contrato_id, Caso.visivel()).order_by(Caso.numero))]
     return RevisaoOut(**_resumo(ctx, r), observacao=r.observacao, nota_interna=r.nota_interna, responsavel_id=r.responsavel_id,
                       ia_analise=r.ia_analise, eventos=list(reversed(r.eventos or [])), itens=itens, casos=casos,
                       total_horas=sum((i.quantidade or 0 for i in r.itens if i.tipo == "hora" and not i.excluido), Decimal(0)),

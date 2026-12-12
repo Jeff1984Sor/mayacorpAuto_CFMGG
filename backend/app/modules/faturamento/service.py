@@ -233,7 +233,7 @@ def pendencias(db: Session, tenant_id: int, *, aba: str, de: date, ate: date, cl
         cp.contratos[contrato.id].append(p)
 
     por_id = {c.id: c for c in contratos}
-    casos = {c.id: c for c in db.scalars(select(Caso).where(Caso.contrato_id.in_(ids)))}
+    casos = {c.id: c for c in db.scalars(select(Caso).where(Caso.contrato_id.in_(ids), Caso.visivel()))}  # caso excluído não é cobrado
 
     if aba == "despesas":
         for d in db.scalars(select(Despesa).where(
@@ -246,7 +246,8 @@ def pendencias(db: Session, tenant_id: int, *, aba: str, de: date, ate: date, cl
         return _ordenar(por_cliente)
 
     tipos = tipos or {"fixo", "recorrente", "hora"}
-    regras = list(db.scalars(select(RegraCobranca).where(RegraCobranca.contrato_id.in_(ids), RegraCobranca.ativo)))
+    regras = [r for r in db.scalars(select(RegraCobranca).where(RegraCobranca.contrato_id.in_(ids), RegraCobranca.ativo))
+              if not r.caso_id or r.caso_id in casos]
     cobradas = set(db.scalars(select(FaturaItem.chave_cobranca).where(FaturaItem.chave_cobranca.is_not(None),
                                                                           FaturaItem.regra_id.in_([r.id for r in regras] or [0]))))
     for r in regras:

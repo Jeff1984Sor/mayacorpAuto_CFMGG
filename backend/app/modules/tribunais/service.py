@@ -472,7 +472,7 @@ def vincular_clientes(db: Session, p: Processo) -> list[Vinculo]:
 def ligar_caso_existente(db: Session, p: Processo) -> None:
     if p.caso_id:
         return
-    for c in db.scalars(select(Caso).where(Caso.tenant_id == p.tenant_id, Caso.numero_processo.is_not(None))):
+    for c in db.scalars(select(Caso).where(Caso.tenant_id == p.tenant_id, Caso.numero_processo.is_not(None), Caso.visivel())):
         if cnj.so_digitos(c.numero_processo) == p.numero_cnj:
             ligar_caso(db, p, c)
             return
